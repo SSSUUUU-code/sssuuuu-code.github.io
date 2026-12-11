@@ -18,6 +18,14 @@
  * 刪除：save 的某一列帶 deleted: true，或整列狀態/備註全部空白時，
  * 會刪除試算表上該人員的那一列，而不是留一列空白。
  *
+ * 共用名冊（所有人同步）：
+ *   試算表裡的「名冊」分頁（姓名, 小組, 職位, 狀態；狀態=在職/停用）是
+ *   名冊的正式來源。action=roster（帶 token）回傳全部名冊；
+ *   action=rosterSave（帶 token、rows:[{name, group, position, status, deleted}]）
+ *   按姓名新增/更新/停用，deleted:true 時刪除該人名冊列，並同時刪除
+ *   所有以「 行程」結尾的週分頁上該人的列，讓刪除在全站同步生效，
+ *   不會被其他瀏覽器殘留的本機名冊再同步回來。
+ *
  * 主管密碼（後端驗證，非本機 PIN）：
  *   action=verify（帶 password）會把密碼做 SHA-256('personnel-admin:' + password)，
  *   與 Script Properties 裡 ADMIN_PASSWORD_HASH 的值比對。比對成功時發一組
@@ -202,9 +210,83 @@ function saveRows(rows, week) {
   return updated;
 }
 
+// ---------- 共用名冊（「名冊」分頁是正式來源，所有人同步） ----------
+var ROSTER_SHEET_NAME = '名冊';
+var ROSTER_HEADERS = ['姓名', '小組', '職位', '狀態'];
+function getRosterSheet() {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheet = ss.getSheetByName(ROSTER_SHEET_NAME);
+  if (!sheet) sheet = ss.insertSheet(ROSTER_SHEET_NAME);
+  if (sheet.getLastRow() === 0) sheet.appendRow(ROSTER_HEADERS);
+  return sheet;
+}
+function listRoster() {
+  var sheet = getRosterSheet();
+  var values = sheet.getDataRange().getValues();
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    var v = values[i];
+    if (!v[0]) continue;
+    rows.push({ name: String(v[0]), group: v[1] ? String(v[1]) : '', position: v[2] ? String(v[2]) : '', status: v[3] ? String(v[3]) : '在職' });
+  }
+  return rows;
+}
+// 刪除某人在所有週分頁（名稱以「 行程」結尾）的列，避免被其他瀏覽器殘留資料拉回。
+function deletePersonFromAllWeekSheets(name) {
+  var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
+  var sheets = ss.getSheets();
+  sheets.forEach(function (sheet) {
+    var title = sheet.getName();
+    if (title === ROSTER_SHEET_NAME) return;
+    if (title.slice(-3) !== ' 行程') return;
+    var values = sheet.getDataRange().getValues();
+    var toDelete = [];
+    for (var i = 1; i < values.length; i++) {
+      if (values[i][0] && String(values[i][0]) === String(name)) toDelete.push(i + 1);
+    }
+    toDelete.sort(function (a, b) { return b - a; });
+    toDelete.forEach(function (rowNum) { sheet.deleteRow(rowNum); });
+  });
+}
+function saveRoster(rows) {
+  var sheet = getRosterSheet();
+  var values = sheet.getDataRange().getValues();
+  var indexByName = {};
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0]) indexByName[String(values[i][0])] = i + 1; // 1-based row
+  }
+  var updated = 0;
+  var toDelete = [];
+  rows.forEach(function (r) {
+    if (!r || !r.name) return;
+    var status = r.status === '停用' ? '停用' : '在職';
+    if (r.deleted === true || r.deleted === 'true') {
+      if (indexByName[r.name]) toDelete.push(indexByName[r.name]);
+      deletePersonFromAllWeekSheets(r.name);
+      updated++;
+      return;
+    }
+    var arr = [r.name, r.group || '', r.position || '', status];
+    if (indexByName[r.name]) {
+      sheet.getRange(indexByName[r.name], 1, 1, arr.length).setValues([arr]);
+    } else {
+      sheet.appendRow(arr);
+      indexByName[r.name] = sheet.getLastRow();
+    }
+    updated++;
+  });
+  toDelete.sort(function (a, b) { return b - a; });
+  toDelete.forEach(function (rowNum) { sheet.deleteRow(rowNum); });
+  return updated;
+}
+
 function doGet(e) {
   try {
     var params = (e && e.parameter) || {};
+    if (params.action === 'roster') {
+      if (!checkToken(params.token)) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true, roster: listRoster() });
+    }
     if (params.action === 'verify') {
       if (!verifyAdminPassword(params.password)) return jsonOut({ ok: false, error: 'bad password' });
       var token = issueAdminSession();
@@ -237,6 +319,16 @@ function doPost(e) {
     if (body.action === 'verifyToken') {
       if (!verifyAdminToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
       return jsonOut({ ok: true });
+    }
+    if (body.action === 'roster') {
+      if (!checkToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true, roster: listRoster() });
+    }
+    if (body.action === 'rosterSave') {
+      if (!checkToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
+      if (!Array.isArray(body.rows)) return jsonOut({ ok: false, error: 'rows must be an array' });
+      var rUpdated = saveRoster(body.rows);
+      return jsonOut({ ok: true, updated: rUpdated });
     }
     var week = weekMondayStr(body.week);
     if (body.action === 'list') {

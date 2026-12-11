@@ -173,7 +173,7 @@
           <input id="newPosition" type="text" placeholder="職位（例如：組長、專員）" maxlength="20">
           <button class="btn" id="addPersonBtn" type="button">新增人員</button>
         </div>
-        <p class="hint">小組：高一小組、高二小組、屏東小組、台南小組、綜合小組。職位在每個人後面填寫，例如組長、專員。刪除人員會同時從本週共用試算表移除該列；只是暫時不填請用「停用」。</p>
+        <p class="hint">名冊與所有人同步：主管新增、編輯、停用或刪除人員後，其他人重開網站就會看到。小組：高一小組、高二小組、屏東小組、台南小組、綜合小組。職位在每個人後面填寫，例如組長、專員。刪除人員會同時從名冊和所有週分頁移除；只是暫時不填請用「停用」。</p>
         <div id="rosterList"></div>
         <p class="hint">要換主管密碼時，請告訴管理員新的密碼；密碼存在後端，不會寫在網站上，網站本身也不會記住密碼。</p>
       </div>
@@ -565,9 +565,9 @@
       var div = document.createElement('div'); div.className = 'row'; div.style.marginBottom = '8px';
       var span = document.createElement('span'); span.style.flex = '1'; span.textContent = personLabel(p) + (p.active === false ? '（已停用）' : '');
       var edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn secondary'; edit.textContent = '編輯';
-      edit.addEventListener('click', function () { var n = window.prompt('修改姓名', p.name); if (n && n.trim()) p.name = n.trim(); var g = window.prompt('修改小組（' + GROUPS.join('、') + '）', p.group || ''); if (g !== null) p.group = GROUPS.indexOf(g.trim()) >= 0 ? g.trim() : p.group; var pos = window.prompt('修改職位', p.position || ''); if (pos !== null) p.position = pos.trim(); save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); if (appsUrl) syncPush(true); });
+      edit.addEventListener('click', function () { var oldName = p.name; var n = window.prompt('修改姓名', p.name); if (n && n.trim()) p.name = n.trim(); var g = window.prompt('修改小組（' + GROUPS.join('、') + '）', p.group || ''); if (g !== null) p.group = GROUPS.indexOf(g.trim()) >= 0 ? g.trim() : p.group; var pos = window.prompt('修改職位', p.position || ''); if (pos !== null) p.position = pos.trim(); save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); if (appsUrl) { var rows = [rosterRowFor(p)]; if (p.name !== oldName) rows.push({ name: oldName, deleted: true }); syncRosterSave(rows); syncPush(true); } });
       var toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'btn secondary'; toggle.textContent = p.active === false ? '啟用' : '停用';
-      toggle.addEventListener('click', function () { p.active = p.active === false ? true : false; save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); });
+      toggle.addEventListener('click', function () { p.active = p.active === false ? true : false; save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); if (appsUrl) syncRosterSave([rosterRowFor(p)]); });
       var clearW = document.createElement('button'); clearW.type = 'button'; clearW.className = 'btn secondary'; clearW.textContent = '刪除本週填寫';
       clearW.addEventListener('click', function () {
         if (!window.confirm('確定清除「' + p.name + '」在 ' + weekLabel(currentWeek) + ' 的全部填寫嗎？')) return;
@@ -586,15 +586,56 @@
       .then(function (data) { return !!(data && data.ok); })
       .catch(function () { return false; });
   }
+
+  // ---------- 共用名冊同步（試算表「名冊」分頁是正式來源，所有人同步） ----------
+  // 本機名冊只是快取：每次同步都先讀後端名冊，用它取代本機名冊。
+  // 以姓名比對保留本機 id，這樣行程資料（以 id 為鍵）不會斷掉。
+  function rosterRowFor(p) { return { name: p.name, group: p.group || '', position: p.position || '', status: p.active === false ? '停用' : '在職' }; }
+  function syncRosterSave(rows) {
+    if (!appsUrl) return Promise.resolve(false);
+    return fetch(appsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'rosterSave', token: appsToken, rows: rows }) })
+      .then(function (res) { return res.json(); })
+      .then(function (data) { return !!(data && data.ok); })
+      .catch(function () { return false; });
+  }
+  function applyRoster(rows) {
+    if (!Array.isArray(rows)) return;
+    // 若後端回傳空名冊而本機已有名冊，先保留本機，避免一次失敗的讀取把名冊清空。
+    if (!rows.length && roster.length) return;
+    var next = [];
+    rows.forEach(function (r) {
+      if (!r || !r.name) return;
+      var old = roster.find(function (x) { return x.name === r.name; });
+      next.push({ id: old ? old.id : uid(), name: r.name, group: r.group || '', position: r.position || '', active: r.status === '停用' ? false : true });
+    });
+    var removed = roster.filter(function (x) { return !next.some(function (n) { return n.name === x.name; }); });
+    removed.forEach(function (x) { delete entries[x.id]; if (deletedTombstones[x.name]) delete deletedTombstones[x.name]; });
+    if (currentPersonId && !next.some(function (n) { return n.id === currentPersonId; })) currentPersonId = null;
+    roster = next;
+    save(LS.roster, roster); save(LS.entries, entries); save(LS.deleted, deletedTombstones);
+  }
+  function syncPullRoster() {
+    if (!appsUrl) return Promise.resolve(false);
+    return fetch(appsUrl + '?action=roster&token=' + encodeURIComponent(appsToken))
+      .then(function (res) { return res.json(); })
+      .then(function (data) { if (data && data.ok) { applyRoster(data.roster || []); return true; } return false; })
+      .catch(function () { return false; });
+  }
   function deletePerson(p) {
-    if (!window.confirm('確定刪除「' + p.name + '」嗎？這會把他從名冊完全移除，也會刪除他在 ' + weekLabel(currentWeek) + ' 共用試算表上的那一列（其他週的舊紀錄會保留在各週分頁）。已離職人員請用「刪除」，只是暫時不填請用「停用」。')) return;
+    if (!window.confirm('確定刪除「' + p.name + '」嗎？這會把他從共用名冊完全移除，也會刪除他在所有週共用試算表上的列，其他人重開網站就看不到他了。已離職人員請用「刪除」，只是暫時不填請用「停用」。')) return;
     roster = roster.filter(function (x) { return x.id !== p.id; });
     delete entries[p.id];
     if (currentPersonId === p.id) currentPersonId = null;
     deletedTombstones[p.name] = currentWeek; save(LS.deleted, deletedTombstones);
     save(LS.roster, roster); save(LS.entries, entries);
     renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin();
-    if (appsUrl) { syncDeleteRow(p.name).then(function (ok) { $('syncStatus').textContent = ok ? ('已刪除「' + p.name + '」，共用試算表上的本週列已移除。') : ('已從名冊刪除「' + p.name + '」，但共用試算表刪除未成功，請按「立即上傳」再試一次。'); }); }
+    if (appsUrl) {
+      // 共用名冊刪除（後端同時清除他在所有週分頁的列），本週列刪除當作備援。
+      syncRosterSave([{ name: p.name, deleted: true }]).then(function (ok) {
+        $('syncStatus').textContent = ok ? ('已刪除「' + p.name + '」，名冊與所有週分頁已同步移除，其他人重開網站就看不到他。') : ('已從名冊刪除「' + p.name + '」，但共用名冊同步失敗，請按「立即同步」再試一次。');
+      });
+      syncDeleteRow(p.name);
+    }
   }
   (function () { var ng = $('newGroup'); GROUPS.forEach(function (g) { var o = document.createElement('option'); o.value = g; o.textContent = g; ng.appendChild(o); }); })();
   $('addPersonBtn').addEventListener('click', function () {
@@ -603,7 +644,13 @@
     roster.push({ id: uid(), name: name, group: $('newGroup').value, position: $('newPosition').value.trim(), active: true });
     if (deletedTombstones[name]) { delete deletedTombstones[name]; save(LS.deleted, deletedTombstones); }
     save(LS.roster, roster); $('newName').value = ''; $('newPosition').value = ''; renderRoster(); renderPersonPicker(); renderFillForm(); renderMatrix(); renderSlotSummary(); renderUnfilled(); renderPeriod();
-    if (appsUrl) syncPush(true);
+    if (appsUrl) {
+      // 名冊立即寫回共用「名冊」分頁，剛新增、還沒填任何時段的人，其他人下次開網站也看得到。
+      syncRosterSave([rosterRowFor(roster[roster.length - 1])]).then(function (ok) {
+        $('syncStatus').textContent = ok ? ('已新增「' + name + '」，名冊已同步給所有人。') : '新增成功，但名冊同步失敗，請按「立即同步」再試一次。';
+      });
+      syncPush(true);
+    }
   });
 
   function download(filename, text, type) {
@@ -638,6 +685,7 @@
         migrateEntriesData(entries);
         save(LS.roster, roster); save(LS.entries, entries);
         renderPersonPicker(); renderFillForm(); renderAdmin();
+        if (appsUrl) syncRosterSave(roster.map(rosterRowFor));
         $('importMsg').textContent = '已匯入備份。';
       } catch (err) { $('importMsg').textContent = '匯入失敗：' + err.message; }
     };
@@ -667,8 +715,7 @@
       if (deletedTombstones[r.name] === week) return;
       if (r.deleted) return;
       var p = roster.find(function (x) { return x.name === r.name; });
-      if (!p) { p = { id: uid(), name: r.name, group: r.group || '', position: r.position || '', active: true }; roster.push(p); added++; }
-      else { if (r.group !== undefined) p.group = r.group || p.group || ''; if (r.position !== undefined) p.position = r.position || p.position || ''; }
+      if (!p) return; // 名冊以共用「名冊」分頁為準，週分頁的列不再新增名冊（已刪除的人不會再被拉回來）
       var e = personWeekEntry(p.id, week);
       weekDays(week).forEach(function (d, i) {
         var key = DAY_KEYS[i];
@@ -697,13 +744,16 @@
   function syncPull() {
     if (!appsUrl) { $('syncStatus').textContent = '尚未設定 Apps Script 網址。'; return; }
     $('syncStatus').textContent = '正在從試算表讀取…';
-    fetch(appsUrl + '?action=list&week=' + encodeURIComponent(currentWeek) + '&token=' + encodeURIComponent(appsToken))
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
-        if (data && data.ok) { var added = applySheetRows(data.rows, currentWeek); renderPersonPicker(); renderFillForm(); renderAdmin(); $('syncStatus').textContent = '已從試算表讀取 ' + weekLabel(currentWeek) + ' ' + (data.rows || []).length + ' 筆（新增名冊 ' + added + ' 人）。'; }
-        else { $('syncStatus').textContent = '讀取失敗：' + ((data && data.error) || '未知錯誤'); }
-      })
-      .catch(function (err) { $('syncStatus').textContent = '讀取失敗：' + err.message; });
+    // 先讀共用名冊（正式來源），再讀本週行程；行程只套用到名冊已有的那人身上。
+    syncPullRoster().then(function () {
+      fetch(appsUrl + '?action=list&week=' + encodeURIComponent(currentWeek) + '&token=' + encodeURIComponent(appsToken))
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (data && data.ok) { applySheetRows(data.rows, currentWeek); renderPersonPicker(); renderFillForm(); renderAdmin(); $('syncStatus').textContent = '已從試算表讀取 ' + weekLabel(currentWeek) + ' ' + (data.rows || []).length + ' 筆，名冊 ' + roster.length + ' 人（名冊與所有人同步）。'; }
+          else { $('syncStatus').textContent = '讀取失敗：' + ((data && data.error) || '未知錯誤'); }
+        })
+        .catch(function (err) { $('syncStatus').textContent = '讀取失敗：' + err.message; });
+    });
   }
   $('syncSaveBtn').addEventListener('click', function () {
     appsUrl = $('appsUrl').value.trim(); appsToken = $('appsToken').value.trim();
