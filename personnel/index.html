@@ -35,6 +35,7 @@
   th { background: #f8fafc; }
   td.name, th.name { text-align: left; white-space: nowrap; }
   select.cell-select { width: 100%; min-width: 96px; margin: 0; padding: 6px; font-size: 14px; }
+  input.cell-note { width: 100%; min-width: 140px; margin: 0; padding: 6px; font-size: 14px; }
   .st-出勤 { background: #dcfce7; }
   .st-休假 { background: #e0e7ff; }
   .st-事假 { background: #fef9c3; }
@@ -69,15 +70,16 @@
       <label for="personSelect">選擇姓名</label>
       <div class="chips" id="personChips"></div>
       <select id="personSelect"></select>
+      <p id="fillPersonInfo" class="muted"></p>
       <div id="fillEmpty" class="notice">名冊目前是空的，請主管先到「主管專區」新增人員名冊。</div>
       <div id="fillForm" hidden>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>日期</th><th>上午</th><th>下午</th></tr></thead>
+            <thead><tr><th>日期</th><th>上午</th><th>下午</th><th>備註事由</th></tr></thead>
             <tbody id="fillBody"></tbody>
           </table>
         </div>
-        <label for="weekNote">備註（本週）</label>
+        <label for="weekNote">備註（本週，整週通用）</label>
         <textarea id="weekNote" rows="2" placeholder="例如：週三下午外出開會"></textarea>
         <button class="btn" id="saveBtn" type="button">儲存本週行程</button>
         <span id="saveStatus" class="muted"></span>
@@ -149,8 +151,11 @@
         <h3>人員名冊管理</h3>
         <div class="row">
           <input id="newName" type="text" placeholder="輸入姓名" maxlength="20">
+          <select id="newGroup"></select>
+          <input id="newPosition" type="text" placeholder="職位（例如：組長、專員）" maxlength="20">
           <button class="btn" id="addPersonBtn" type="button">新增人員</button>
         </div>
+        <p class="hint">小組：高一小組、高二小組、屏東小組、台南小組、綜合小組。職位在每個人後面填寫，例如組長、專員。</p>
         <div id="rosterList"></div>
         <h3>變更 PIN</h3>
         <label for="pinChangeNew">新 PIN（4～8 位數字）</label>
@@ -183,6 +188,9 @@
     { date: '2026-12-18', label: '12/18（五）' }
   ];
   var STATUSES = ['出勤', '休假', '事假', '病假', '公假', '出差／外出', '其他'];
+  var GROUPS = ['高一小組', '高二小組', '屏東小組', '台南小組', '綜合小組'];
+  function groupLabel(g) { return g || '未分組'; }
+  function personLabel(p) { return p.name + '（' + groupLabel(p.group) + (p.position ? '・' + p.position : '') + '）'; }
   var FILL_SHEET_URL = 'https://docs.google.com/spreadsheets/d/13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k/edit';
   var DEFAULT_APPS_URL = 'https://script.google.com/macros/s/AKfycbxDff_0KAzK-kDXGdzd5dkMr8LX7yDm3Bqx8caeCeIBhVHssoLfNYfj-LYgDN0fwCZ4Sg/exec';
   var DEFAULT_APPS_TOKEN = '17be5ac447653b75fece1fe2';
@@ -237,10 +245,10 @@
     $('fillForm').hidden = list.length === 0 || !currentPersonId;
     list.forEach(function (p) {
       var b = document.createElement('button');
-      b.type = 'button'; b.className = 'chip' + (p.id === currentPersonId ? ' active' : ''); b.textContent = p.name;
+      b.type = 'button'; b.className = 'chip' + (p.id === currentPersonId ? ' active' : ''); b.textContent = p.name + '（' + groupLabel(p.group) + '）';
       b.addEventListener('click', function () { currentPersonId = p.id; renderPersonPicker(); renderFillForm(); });
       chips.appendChild(b);
-      var o = document.createElement('option'); o.value = p.id; o.textContent = p.name; sel.appendChild(o);
+      var o = document.createElement('option'); o.value = p.id; o.textContent = personLabel(p); sel.appendChild(o);
     });
     if (list.length && !currentPersonId) currentPersonId = list[0].id;
     if (currentPersonId) sel.value = currentPersonId;
@@ -251,6 +259,8 @@
     var body = $('fillBody'); body.innerHTML = '';
     if (!currentPersonId) { $('fillForm').hidden = true; $('fillCount').textContent = ''; return; }
     $('fillForm').hidden = false;
+    var _cp = roster.find(function (x) { return x.id === currentPersonId; });
+    $('fillPersonInfo').textContent = _cp ? ('小組：' + groupLabel(_cp.group) + (_cp.position ? '　職位：' + _cp.position : '')) : '';
     var e = personEntry(currentPersonId);
     DAYS.forEach(function (d) {
       var tr = document.createElement('tr');
@@ -264,6 +274,11 @@
         s.addEventListener('change', function () { if (!e[d.date]) e[d.date] = {}; e[d.date][slot] = s.value; });
         c.appendChild(s); tr.appendChild(c);
       });
+      var nc = document.createElement('td');
+      var ni = document.createElement('input'); ni.type = 'text'; ni.className = 'cell-note'; ni.placeholder = '例如：請假事由、外出地點'; ni.maxLength = 60;
+      ni.value = (e[d.date] && e[d.date].note) || '';
+      ni.addEventListener('input', function () { if (!e[d.date]) e[d.date] = {}; e[d.date].note = ni.value; });
+      nc.appendChild(ni); tr.appendChild(nc);
       body.appendChild(tr);
     });
     $('weekNote').value = e.note || '';
@@ -282,6 +297,11 @@
     document.querySelectorAll('#fillBody select.cell-select').forEach(function (s) {
       if (!e[s.dataset.date]) e[s.dataset.date] = {};
       e[s.dataset.date][s.dataset.slot] = s.value;
+    });
+    document.querySelectorAll('#fillBody input.cell-note').forEach(function (ni, idx) {
+      var d = DAYS[idx]; if (!d) return;
+      if (!e[d.date]) e[d.date] = {};
+      e[d.date].note = ni.value;
     });
     e.note = $('weekNote').value;
     save(LS.entries, entries);
@@ -325,12 +345,12 @@
   }
   function renderMatrix() {
     var t = $('matrixTable'); var list = activeRoster();
-    var html = '<thead><tr><th class="name">姓名</th>';
+    var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th>';
     DAYS.forEach(function (d) { html += '<th>' + esc(d.label) + '<br>上午</th><th>' + esc(d.label) + '<br>下午</th>'; });
     html += '</tr></thead><tbody>';
-    if (!list.length) html += '<tr><td colspan="11">名冊是空的，請先新增人員。</td></tr>';
+    if (!list.length) html += '<tr><td colspan="13">名冊是空的，請先新增人員。</td></tr>';
     list.forEach(function (p) {
-      html += '<tr><td class="name">' + esc(p.name) + '</td>';
+      html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td>';
       DAYS.forEach(function (d) {
         ['am', 'pm'].forEach(function (s) {
           var v = getStatus(p.id, d.date, s);
@@ -369,21 +389,21 @@
       DAYS.forEach(function (d) {
         ['am', 'pm'].forEach(function (s) { if (!getStatus(p.id, d.date, s)) missing.push(d.label + (s === 'am' ? '上午' : '下午')); });
       });
-      if (missing.length) parts.push('<li>' + esc(p.name) + '：未填 ' + missing.length + ' 個半天（' + esc(missing.join('、')) + '）</li>');
+      if (missing.length) parts.push('<li>' + esc(personLabel(p)) + '：未填 ' + missing.length + ' 個半天（' + esc(missing.join('、')) + '）</li>');
     });
     el.innerHTML = parts.length ? '<ul>' + parts.join('') + '</ul>' : '<p class="muted">全部人員都已填完本週 10 個半天。</p>';
   }
   function renderPeriod() {
     var t = $('periodTable'); var list = activeRoster();
-    var html = '<thead><tr><th class="name">姓名</th>';
+    var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th>';
     STATUSES.forEach(function (s) { html += '<th>' + esc(s) + '</th>'; });
     html += '<th>已填</th><th>填寫率</th></tr></thead><tbody>';
-    if (!list.length) html += '<tr><td colspan="10">名冊是空的。</td></tr>';
+    if (!list.length) html += '<tr><td colspan="12">名冊是空的。</td></tr>';
     list.forEach(function (p) {
       var counts = {}; STATUSES.forEach(function (s) { counts[s] = 0; });
       var filled = 0;
       DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { var v = getStatus(p.id, d.date, s); if (v) { counts[v]++; filled++; } }); });
-      html += '<tr><td class="name">' + esc(p.name) + '</td>';
+      html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td>';
       STATUSES.forEach(function (s) { html += '<td>' + counts[s] + '</td>'; });
       html += '<td>' + filled + ' / 10</td><td>' + Math.round(filled / 10 * 100) + '%</td></tr>';
     });
@@ -395,9 +415,9 @@
     if (!roster.length) { el.innerHTML = '<p class="muted">名冊是空的，請用上方欄位新增人員。</p>'; return; }
     roster.forEach(function (p) {
       var div = document.createElement('div'); div.className = 'row'; div.style.marginBottom = '8px';
-      var span = document.createElement('span'); span.style.flex = '1'; span.textContent = p.name + (p.active === false ? '（已停用）' : '');
+      var span = document.createElement('span'); span.style.flex = '1'; span.textContent = personLabel(p) + (p.active === false ? '（已停用）' : '');
       var edit = document.createElement('button'); edit.type = 'button'; edit.className = 'btn secondary'; edit.textContent = '編輯';
-      edit.addEventListener('click', function () { var n = window.prompt('修改姓名', p.name); if (n && n.trim()) { p.name = n.trim(); save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderMatrix(); } });
+      edit.addEventListener('click', function () { var n = window.prompt('修改姓名', p.name); if (n && n.trim()) p.name = n.trim(); var g = window.prompt('修改小組（' + GROUPS.join('、') + '）', p.group || ''); if (g !== null) p.group = GROUPS.indexOf(g.trim()) >= 0 ? g.trim() : p.group; var pos = window.prompt('修改職位', p.position || ''); if (pos !== null) p.position = pos.trim(); save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); if (appsUrl) syncPush(true); });
       var toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'btn secondary'; toggle.textContent = p.active === false ? '啟用' : '停用';
       toggle.addEventListener('click', function () { p.active = p.active === false ? true : false; save(LS.roster, roster); renderRoster(); renderPersonPicker(); renderFillForm(); renderAdmin(); });
       var del = document.createElement('button'); del.type = 'button'; del.className = 'btn danger'; del.textContent = '刪除';
@@ -405,11 +425,13 @@
       div.appendChild(span); div.appendChild(edit); div.appendChild(toggle); div.appendChild(del); el.appendChild(div);
     });
   }
+  (function () { var ng = $('newGroup'); GROUPS.forEach(function (g) { var o = document.createElement('option'); o.value = g; o.textContent = g; ng.appendChild(o); }); })();
   $('addPersonBtn').addEventListener('click', function () {
     var name = $('newName').value.trim();
     if (!name) return;
-    roster.push({ id: uid(), name: name, active: true });
-    save(LS.roster, roster); $('newName').value = ''; renderRoster(); renderPersonPicker(); renderFillForm(); renderMatrix(); renderSlotSummary(); renderUnfilled(); renderPeriod();
+    roster.push({ id: uid(), name: name, group: $('newGroup').value, position: $('newPosition').value.trim(), active: true });
+    save(LS.roster, roster); $('newName').value = ''; $('newPosition').value = ''; renderRoster(); renderPersonPicker(); renderFillForm(); renderMatrix(); renderSlotSummary(); renderUnfilled(); renderPeriod();
+    if (appsUrl) syncPush(true);
   });
 
   function download(filename, text, type) {
@@ -418,13 +440,13 @@
     a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   }
   $('csvBtn').addEventListener('click', function () {
-    var head = ['姓名'];
-    DAYS.forEach(function (d) { head.push(d.label + '上午', d.label + '下午'); });
-    head.push('備註');
+    var head = ['姓名', '小組', '職位'];
+    DAYS.forEach(function (d) { head.push(d.label + '上午', d.label + '下午', d.label + '備註事由'); });
+    head.push('本週備註');
     var lines = [head.join(',')];
     roster.forEach(function (p) {
-      var row = [p.name];
-      DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { row.push(getStatus(p.id, d.date, s)); }); });
+      var row = [p.name, groupLabel(p.group), p.position || ''];
+      DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { row.push(getStatus(p.id, d.date, s)); }); row.push((entries[p.id] && entries[p.id][d.date] && entries[p.id][d.date].note) || ''); });
       row.push((entries[p.id] && entries[p.id].note) || '');
       lines.push(row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(','));
     });
@@ -451,11 +473,12 @@
 
   function rowsForSheet() {
     return roster.map(function (p) {
-      var row = { name: p.name, note: (entries[p.id] && entries[p.id].note) || '' };
+      var row = { name: p.name, group: p.group || '', position: p.position || '', note: (entries[p.id] && entries[p.id].note) || '' };
       DAYS.forEach(function (d, i) {
         var key = ['mon', 'tue', 'wed', 'thu', 'fri'][i];
         row[key + 'Am'] = getStatus(p.id, d.date, 'am');
         row[key + 'Pm'] = getStatus(p.id, d.date, 'pm');
+        row[key + 'Note'] = (entries[p.id] && entries[p.id][d.date] && entries[p.id][d.date].note) || '';
       });
       return row;
     });
@@ -466,13 +489,15 @@
     rows.forEach(function (r) {
       if (!r || !r.name) return;
       var p = roster.find(function (x) { return x.name === r.name; });
-      if (!p) { p = { id: uid(), name: r.name, active: true }; roster.push(p); added++; }
+      if (!p) { p = { id: uid(), name: r.name, group: r.group || '', position: r.position || '', active: true }; roster.push(p); added++; }
+      else { if (r.group !== undefined) p.group = r.group || p.group || ''; if (r.position !== undefined) p.position = r.position || p.position || ''; }
       var e = personEntry(p.id);
       DAYS.forEach(function (d, i) {
         var key = ['mon', 'tue', 'wed', 'thu', 'fri'][i];
         if (!e[d.date]) e[d.date] = {};
         if (r[key + 'Am'] !== undefined) e[d.date].am = r[key + 'Am'] || '';
         if (r[key + 'Pm'] !== undefined) e[d.date].pm = r[key + 'Pm'] || '';
+        if (r[key + 'Note'] !== undefined) e[d.date].note = r[key + 'Note'] || '';
       });
       if (r.note !== undefined) e.note = r.note || '';
     });

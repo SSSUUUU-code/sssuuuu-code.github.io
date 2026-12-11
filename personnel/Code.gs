@@ -5,9 +5,10 @@
  * 填寫表（共用紀錄，正式來源）：
  *   試算表 ID: 13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k
  *   分頁: 12/14-12/18 行程
- *   欄位: 姓名, 12/14(一)上午, 12/14(一)下午, 12/15(二)上午, 12/15(二)下午,
+ *   欄位: 姓名, 小組, 職位, 12/14(一)上午, 12/14(一)下午, 12/15(二)上午, 12/15(二)下午,
  *         12/16(三)上午, 12/16(三)下午, 12/17(四)上午, 12/17(四)下午,
  *         12/18(五)上午, 12/18(五)下午, 備註
+ *   小組: 高一小組、高二小組、屏東小組、台南小組、綜合小組
  *
  * 部署方式（見 README.md）：把這個檔案貼到填寫表的
  * 擴充功能 > Apps Script，部署為網頁應用程式，執行身分「我」，
@@ -20,11 +21,13 @@ var SHEET_NAME = '12/14-12/18 行程';
 // 這只是簡易通行碼，不是正式的身分驗證；不要把主管統計表分享給同仁。
 var SHARED_TOKEN = '17be5ac447653b75fece1fe2';
 
-var HEADERS = ['姓名', '12/14(一)上午', '12/14(一)下午', '12/15(二)上午', '12/15(二)下午',
+var HEADERS = ['姓名', '小組', '職位', '12/14(一)上午', '12/14(一)下午', '12/15(二)上午', '12/15(二)下午',
   '12/16(三)上午', '12/16(三)下午', '12/17(四)上午', '12/17(四)下午',
-  '12/18(五)上午', '12/18(五)下午', '備註'];
-var KEYS = ['name', 'monAm', 'monPm', 'tueAm', 'tuePm', 'wedAm', 'wedPm',
-  'thuAm', 'thuPm', 'friAm', 'friPm', 'note'];
+  '12/18(五)上午', '12/18(五)下午',
+  '12/14(一)備註', '12/15(二)備註', '12/16(三)備註', '12/17(四)備註', '12/18(五)備註', '本週備註'];
+var KEYS = ['name', 'group', 'position', 'monAm', 'monPm', 'tueAm', 'tuePm', 'wedAm', 'wedPm',
+  'thuAm', 'thuPm', 'friAm', 'friPm',
+  'monNote', 'tueNote', 'wedNote', 'thuNote', 'friNote', 'note'];
 
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
