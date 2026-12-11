@@ -65,7 +65,7 @@
       <h2>填寫行程</h2>
       <p>點選自己的名字，填寫本週每天上午、下午的狀態，填完按「儲存本週行程」。行程異動時，隨時回來改了再儲存即可。</p>
       <a class="btn" href="https://docs.google.com/spreadsheets/d/13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k/edit" target="_blank" rel="noopener">開啟共用試算表</a>
-      <p class="hint">共用試算表是全科共用的正式紀錄：多人可以同時、隨時在試算表上改。這個網站的填寫內容存在你的瀏覽器裡；若主管已設定共用同步（見主管專區），儲存時會同時寫進試算表，否則請同時在共用試算表上填寫。</p>
+      <p class="hint">直接在這個網站上填寫就好，不用另外開試算表填。按下「儲存本週行程」後，內容會直接寫進共用試算表，全科共用同一份紀錄。</p>
       <label for="personSelect">選擇姓名</label>
       <div class="chips" id="personChips"></div>
       <select id="personSelect"></select>
@@ -118,7 +118,7 @@
 
       <div class="card">
         <h3>共用同步設定（僅主管）</h3>
-        <p id="syncNotice" class="notice">尚未設定 Apps Script 網址，共用同步未啟用。目前共用紀錄以「共用試算表」為準。設定方式見 README：把 Code.gs 部署為網頁應用程式後，把網址貼在下面。</p>
+        <p id="syncNotice" class="notice">共用同步已啟用：在網站上填寫會直接寫進共用試算表，不用另外開試算表填。</p>
         <label for="appsUrl">Apps Script 網頁應用程式網址</label>
         <input id="appsUrl" type="url" placeholder="https://script.google.com/macros/s/…/exec">
         <label for="appsToken">共用通行碼（須與 Code.gs 裡的 SHARED_TOKEN 相同）</label>
@@ -184,6 +184,8 @@
   ];
   var STATUSES = ['出勤', '休假', '事假', '病假', '公假', '出差／外出', '其他'];
   var FILL_SHEET_URL = 'https://docs.google.com/spreadsheets/d/13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k/edit';
+  var DEFAULT_APPS_URL = 'https://script.google.com/macros/s/AKfycbxDff_0KAzK-kDXGdzd5dkMr8LX7yDm3Bqx8caeCeIBhVHssoLfNYfj-LYgDN0fwCZ4Sg/exec';
+  var DEFAULT_APPS_TOKEN = '17be5ac447653b75fece1fe2';
   var LS = { roster: 'personnel_roster_v1', entries: 'personnel_entries_v1', pin: 'personnel_pin_hash_v1', url: 'personnel_apps_url_v1', token: 'personnel_apps_token_v1' };
 
   function load(key, fallback) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
@@ -195,8 +197,8 @@
   var roster = load(LS.roster, []);
   var entries = load(LS.entries, {});
   var pinHash = load(LS.pin, null);
-  var appsUrl = load(LS.url, '');
-  var appsToken = load(LS.token, '');
+  var appsUrl = load(LS.url, DEFAULT_APPS_URL);
+  var appsToken = load(LS.token, DEFAULT_APPS_TOKEN);
   var currentPersonId = null;
   var unlocked = false;
 

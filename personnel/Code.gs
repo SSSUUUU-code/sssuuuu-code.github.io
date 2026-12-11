@@ -18,7 +18,7 @@ var SPREADSHEET_ID = '13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k';
 var SHEET_NAME = '12/14-12/18 行程';
 // 共用通行碼：請改成只有主管知道的一串字，並填到網站主管專區的同步設定。
 // 這只是簡易通行碼，不是正式的身分驗證；不要把主管統計表分享給同仁。
-var SHARED_TOKEN = 'CHANGE_ME';
+var SHARED_TOKEN = '17be5ac447653b75fece1fe2';
 
 var HEADERS = ['姓名', '12/14(一)上午', '12/14(一)下午', '12/15(二)上午', '12/15(二)下午',
   '12/16(三)上午', '12/16(三)下午', '12/17(四)上午', '12/17(四)下午',
