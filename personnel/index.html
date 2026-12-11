@@ -38,6 +38,11 @@
   .weekjump { display: flex; gap: 6px; align-items: center; justify-content: center; margin-top: 6px; }
   .weekjump input { width: 150px; margin: 0; padding: 6px 8px; font-size: 14px; }
   .weekjump .btn { margin: 0; padding: 6px 14px; }
+  .daybar { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 4px 0 10px; }
+  .daybar .daylabel { font-size: 19px; font-weight: 800; min-width: 150px; text-align: center; }
+  .daybar .btn { margin: 0; padding: 8px 16px; }
+  .daybar input { width: 160px; margin: 0; padding: 8px 10px; font-size: 15px; }
+  tr.inactive-row td { color: #8a8a96; }
   .daycard { background: #17171d; border: 1px solid #26262e; border-radius: 16px; padding: 14px; margin-bottom: 12px; }
   .daycard h3 { margin: 0 0 10px; font-size: 17px; }
   .slots { display: flex; gap: 10px; }
@@ -183,16 +188,24 @@
       </div>
 
       <div class="card">
-        <h3>全科每日每人出缺勤統整表（<span class="weekLabelText"></span>）</h3>
-        <div class="table-wrap"><table id="matrixTable"></table></div>
-        <h3>各時段彙總</h3>
-        <div class="table-wrap"><table id="slotTable"></table></div>
-        <h3>未填寫名單</h3>
-        <div id="unfilledList"></div>
+        <h3>當日出缺勤狀況</h3>
+        <div class="daybar">
+          <button id="dayPrev" class="btn secondary" type="button">← 上一日</button>
+          <span class="daylabel" id="adminDateLabel"></span>
+          <button id="dayNext" class="btn secondary" type="button">下一日 →</button>
+        </div>
+        <div class="weekjump">
+          <input id="adminDateInput" type="date" aria-label="選擇日期">
+          <button id="adminDateJumpBtn" class="btn secondary" type="button">查看這天</button>
+          <button id="adminTodayBtn" class="linkbtn" type="button">回到今天</button>
+        </div>
+        <p id="dailySummary" class="muted"></p>
+        <div id="dailyUnfilled"></div>
+        <div class="table-wrap"><table id="dailyTable"></table></div>
       </div>
 
       <div class="card">
-        <h3>期間統計（每人，<span class="weekLabelText"></span>，10 個半天）</h3>
+        <h3>期間統計（每人，<span id="adminWeekLabelText"></span>，10 個半天）</h3>
         <div class="table-wrap"><table id="periodTable"></table></div>
       </div>
 
@@ -286,6 +299,25 @@
   var deletedTombstones = load(LS.deleted, {});
   var currentWeek = mondayOf(load(LS.week, defaultMonday()));
   var DAYS = weekDays(currentWeek);
+
+  // ---------- 主管當日檢視 ----------
+  // 主管看的是「選一天 → 當天所有人的狀況」，日期不限範圍，可任選。
+  // 預設今天；今天是週六就預設下週一，週日就預設明天（週一）。
+  var adminDate = defaultAdminDate();
+  var lastAdminWeekFetched = ''; // 上次已從試算表讀過的主管檢視週（週一日期）
+  function defaultAdminDate() {
+    var d = new Date();
+    if (d.getDay() === 6) d.setDate(d.getDate() + 2);
+    else if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+    return fmtISO(d);
+  }
+  function adminMonday() { return mondayOf(adminDate); }
+  function adminDayInfo() {
+    var days = weekDays(adminMonday());
+    var found = null;
+    days.forEach(function (d, i) { if (d.date === adminDate) found = { date: d.date, label: d.label, key: DAY_KEYS[i], index: i }; });
+    return found;
+  }
 
   function migrateEntriesData(obj) {
     var changed = false;
@@ -447,6 +479,28 @@
     var v = $('weekJumpDate').value;
     if (!v) { window.alert('請先選一個日期。'); return; }
     setWeek(mondayOf(v));
+  });
+
+  // 主管當日檢視的日期控制：上一日／下一日會跳過週六、週日。
+  function shiftAdminDay(n) {
+    var d = parseISO(adminDate); if (!d) return;
+    d.setDate(d.getDate() + n);
+    if (n > 0) { if (d.getDay() === 6) d.setDate(d.getDate() + 2); else if (d.getDay() === 0) d.setDate(d.getDate() + 1); }
+    else { if (d.getDay() === 6) d.setDate(d.getDate() - 1); else if (d.getDay() === 0) d.setDate(d.getDate() - 2); }
+    adminDate = fmtISO(d);
+    refreshAdminDaily();
+  }
+  $('dayPrev').addEventListener('click', function () { shiftAdminDay(-1); });
+  $('dayNext').addEventListener('click', function () { shiftAdminDay(1); });
+  $('adminTodayBtn').addEventListener('click', function () { adminDate = defaultAdminDate(); refreshAdminDaily(); });
+  $('adminDateJumpBtn').addEventListener('click', function () {
+    var v = $('adminDateInput').value;
+    if (!v) { window.alert('請先選一個日期。'); return; }
+    var d = parseISO(v);
+    if (d.getDay() === 6) d.setDate(d.getDate() + 2);
+    else if (d.getDay() === 0) d.setDate(d.getDate() + 1);
+    adminDate = fmtISO(d);
+    refreshAdminDaily();
   });
 
   function showView(which) {
@@ -623,68 +677,72 @@
     $('appsUrl').value = appsUrl || '';
     $('appsToken').value = appsToken || '';
     $('syncNotice').style.display = appsUrl ? 'none' : 'block';
-    renderMatrix(); renderSlotSummary(); renderUnfilled(); renderPeriod(); renderRoster();
+    refreshAdminDaily();
+    renderRoster();
   }
-  function statusCell(v) { return '<td class="stcell ' + (v ? 'st-' + v : 'st-empty') + '">' + esc(v || '—') + '</td>'; }
-  function renderMatrix() {
-    var t = $('matrixTable'); var list = activeRoster();
-    var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th><th>操作</th>';
-    DAYS.forEach(function (d) { html += '<th>' + esc(d.label) + '<br>上午</th><th>' + esc(d.label) + '<br>下午</th>'; });
-    html += '</tr></thead><tbody>';
-    if (!list.length) html += '<tr><td colspan="14">名冊是空的，請先新增人員。</td></tr>';
+  // 主管當日檢視：選一天，看當天所有人的上午／下午狀態、地點與事由。
+  // 讀的是該日期所在週的資料；那週還沒從試算表讀過就先讀，讀完再畫。
+  function refreshAdminDaily() {
+    var wk = adminMonday();
+    var needFetch = appsUrl && lastAdminWeekFetched !== wk;
+    var render = function () { renderDaily(); renderPeriod(); };
+    if (needFetch) {
+      fetch(appsUrl + '?action=list&week=' + encodeURIComponent(wk) + '&token=' + encodeURIComponent(appsToken))
+        .then(function (res) { return res.json(); })
+        .then(function (data) { if (data && data.ok) { applySheetRows(data.rows, wk); lastAdminWeekFetched = wk; } render(); })
+        .catch(function () { render(); });
+    } else { render(); }
+  }
+  function renderDaily() {
+    var info = adminDayInfo();
+    var labelEl = $('adminDateLabel');
+    if (labelEl) labelEl.textContent = info ? info.label : adminDate;
+    var input = $('adminDateInput');
+    if (input) input.value = adminDate;
+    var activeList = activeRoster();
+    var amCounts = {}, pmCounts = {};
+    STATUSES.forEach(function (s) { amCounts[s] = 0; pmCounts[s] = 0; });
+    var amEmpty = 0, pmEmpty = 0, bothEmpty = [];
+    activeList.forEach(function (p) {
+      var am = info ? getStatus(p.id, info.date, 'am') : '';
+      var pm = info ? getStatus(p.id, info.date, 'pm') : '';
+      if (am) amCounts[am]++; else amEmpty++;
+      if (pm) pmCounts[pm]++; else pmEmpty++;
+      if (!am && !pm) bothEmpty.push(p.name);
+    });
+    function countsText(counts, emptyCount) {
+      var parts = STATUSES.filter(function (s) { return counts[s] > 0; }).map(function (s) { return s + ' ' + counts[s] + ' 人'; });
+      parts.push('未填寫 ' + emptyCount + ' 人');
+      return parts.join('、');
+    }
+    var sumEl = $('dailySummary');
+    if (sumEl) sumEl.innerHTML = '上午：' + esc(countsText(amCounts, amEmpty)) + '<br>下午：' + esc(countsText(pmCounts, pmEmpty));
+    var unEl = $('dailyUnfilled');
+    if (unEl) unEl.innerHTML = bothEmpty.length ? '<p class="muted">未填寫名單（上午下午都沒填）：' + esc(bothEmpty.join('、')) + '</p>' : '<p class="muted">今天全部在職人員上午下午都已填寫。</p>';
+    var t = $('dailyTable');
+    var list = roster.slice();
+    list.sort(function (a, b) { return (a.active === false ? 1 : 0) - (b.active === false ? 1 : 0); });
+    var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th><th>上午</th><th>下午</th><th>地點</th><th>事由</th></tr></thead><tbody>';
+    if (!list.length) html += '<tr><td colspan="7">名冊是空的，請先新增人員。</td></tr>';
     list.forEach(function (p) {
-      html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td><td><button type="button" class="btn secondary matrixClearBtn" data-pid="' + p.id + '">刪除本週填寫</button></td>';
-      DAYS.forEach(function (d) {
-        ['am', 'pm'].forEach(function (s) { html += statusCell(getStatus(p.id, d.date, s)); });
-      });
-      html += '</tr>';
+      var am = info ? getStatus(p.id, info.date, 'am') : '';
+      var pm = info ? getStatus(p.id, info.date, 'pm') : '';
+      var loc = info ? getDayLocation(p.id, info.date) : '';
+      var reason = info ? getDayReason(p.id, info.date) : '';
+      var cls = p.active === false ? ' class="inactive-row"' : '';
+      html += '<tr' + cls + '><td class="name">' + esc(p.name) + (p.active === false ? '（已停用）' : '') + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td>';
+      html += '<td>' + (am ? '<span class="pill st-' + am + '">' + esc(am) + '</span>' : '<span class="pill st-empty">未填寫</span>') + '</td>';
+      html += '<td>' + (pm ? '<span class="pill st-' + pm + '">' + esc(pm) + '</span>' : '<span class="pill st-empty">未填寫</span>') + '</td>';
+      html += '<td>' + esc(loc || '—') + '</td><td>' + esc(reason || '—') + '</td></tr>';
     });
     html += '</tbody>';
     t.innerHTML = html;
-    t.querySelectorAll('.matrixClearBtn').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var p = roster.find(function (x) { return x.id === b.dataset.pid; });
-        if (!p) return;
-        if (!window.confirm('確定清除「' + p.name + '」在 ' + weekLabel(currentWeek) + ' 的全部填寫嗎？')) return;
-        clearPersonWeek(p.id);
-        renderAdmin();
-        $('syncStatus').textContent = '已清除「' + p.name + '」本週填寫。';
-      });
-    });
-  }
-  function renderSlotSummary() {
-    var t = $('slotTable'); var list = activeRoster();
-    var html = '<thead><tr><th>日期</th><th>時段</th>';
-    STATUSES.forEach(function (s) { html += '<th>' + esc(s) + '</th>'; });
-    html += '<th>未填寫</th></tr></thead><tbody>';
-    DAYS.forEach(function (d) {
-      ['am', 'pm'].forEach(function (slot) {
-        html += '<tr><td>' + esc(d.label) + '</td><td>' + (slot === 'am' ? '上午' : '下午') + '</td>';
-        STATUSES.forEach(function (st) {
-          var n = list.filter(function (p) { return getStatus(p.id, d.date, slot) === st; }).length;
-          html += '<td>' + n + '</td>';
-        });
-        var un = list.filter(function (p) { return !getStatus(p.id, d.date, slot); }).length;
-        html += '<td>' + un + '</td></tr>';
-      });
-    });
-    html += '</tbody>';
-    t.innerHTML = html;
-  }
-  function renderUnfilled() {
-    var list = activeRoster(); var el = $('unfilledList');
-    var parts = [];
-    list.forEach(function (p) {
-      var missing = [];
-      DAYS.forEach(function (d) {
-        ['am', 'pm'].forEach(function (s) { if (!getStatus(p.id, d.date, s)) missing.push(d.label + (s === 'am' ? '上午' : '下午')); });
-      });
-      if (missing.length) parts.push('<li>' + esc(personLabel(p)) + '：未填 ' + missing.length + ' 個半天（' + esc(missing.join('、')) + '）</li>');
-    });
-    el.innerHTML = parts.length ? '<ul>' + parts.join('') + '</ul>' : '<p class="muted">全部人員都已填完本週 10 個半天。</p>';
   }
   function renderPeriod() {
     var t = $('periodTable'); var list = activeRoster();
+    // 期間統計跟著主管檢視的日期走：算該日期所在週的 10 個半天。
+    var adminDays = weekDays(adminMonday());
+    var wl = $('adminWeekLabelText'); if (wl) wl.textContent = weekLabel(adminMonday());
     var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th>';
     STATUSES.forEach(function (s) { html += '<th>' + esc(s) + '</th>'; });
     html += '<th>已填</th><th>填寫率</th></tr></thead><tbody>';
@@ -692,7 +750,7 @@
     list.forEach(function (p) {
       var counts = {}; STATUSES.forEach(function (s) { counts[s] = 0; });
       var filled = 0;
-      DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { var v = getStatus(p.id, d.date, s); if (v) { counts[v]++; filled++; } }); });
+      adminDays.forEach(function (d) { ['am', 'pm'].forEach(function (s) { var v = getStatus(p.id, d.date, s); if (v) { counts[v]++; filled++; } }); });
       html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td>';
       STATUSES.forEach(function (s) { html += '<td>' + counts[s] + '</td>'; });
       html += '<td>' + filled + ' / 10</td><td>' + Math.round(filled / 10 * 100) + '%</td></tr>';
@@ -805,7 +863,7 @@
       var np = { id: uid(), name: name, group: $('newGroup').value, position: $('newPosition').value.trim(), active: true, hasPassword: true };
       roster.push(np);
       if (deletedTombstones[name]) { delete deletedTombstones[name]; save(LS.deleted, deletedTombstones); }
-      save(LS.roster, roster); $('newName').value = ''; $('newPosition').value = ''; $('newPassword').value = ''; renderRoster(); renderPersonPicker(); renderFillForm(); renderMatrix(); renderSlotSummary(); renderUnfilled(); renderPeriod();
+      save(LS.roster, roster); $('newName').value = ''; $('newPosition').value = ''; $('newPassword').value = ''; renderRoster(); renderPersonPicker(); renderFillForm(); refreshAdminDaily();
       if (appsUrl) {
         // 名冊立即寫回共用「名冊」分頁，剛新增、還沒填任何時段的人，其他人下次開網站也看得到。
         var row = rosterRowFor(np); row.passwordHash = hash;
@@ -927,7 +985,7 @@
       fetch(appsUrl + '?action=list&week=' + encodeURIComponent(currentWeek) + '&token=' + encodeURIComponent(appsToken))
         .then(function (res) { return res.json(); })
         .then(function (data) {
-          if (data && data.ok) { applySheetRows(data.rows, currentWeek); renderPersonPicker(); renderFillForm(); renderAdmin(); $('syncStatus').textContent = '已從試算表讀取 ' + weekLabel(currentWeek) + ' ' + (data.rows || []).length + ' 筆，名冊 ' + roster.length + ' 人（名冊與所有人同步）。'; }
+          if (data && data.ok) { applySheetRows(data.rows, currentWeek); if (currentWeek === adminMonday()) lastAdminWeekFetched = currentWeek; renderPersonPicker(); renderFillForm(); renderAdmin(); $('syncStatus').textContent = '已從試算表讀取 ' + weekLabel(currentWeek) + ' ' + (data.rows || []).length + ' 筆，名冊 ' + roster.length + ' 人（名冊與所有人同步）。'; }
           else { $('syncStatus').textContent = '讀取失敗：' + ((data && data.error) || '未知錯誤'); }
         })
         .catch(function (err) { $('syncStatus').textContent = '讀取失敗：' + err.message; });
