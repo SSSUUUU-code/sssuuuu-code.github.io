@@ -119,30 +119,19 @@
 
   <!-- ============ 主管專區 ============ -->
   <section id="viewAdmin" hidden>
-    <div class="card" id="pinSetupCard" hidden>
-      <h2>主管專區 — 首次設定 PIN</h2>
-      <p>請設定一組 4～8 位數字的 PIN，之後只有知道 PIN 的主管可以看統計。PIN 只會以雜湊值存在這台裝置的瀏覽器裡，不會上傳。</p>
-      <label for="pinNew">設定 PIN（4～8 位數字）</label>
-      <input id="pinNew" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
-      <label for="pinNew2">再輸入一次 PIN</label>
-      <input id="pinNew2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
-      <button class="btn" id="pinSetBtn" type="button">設定 PIN 並進入</button>
-      <p id="pinSetupMsg" class="muted"></p>
-    </div>
-
-    <div class="card" id="pinLoginCard" hidden>
+    <div class="card" id="adminLoginCard" hidden>
       <h2>主管專區</h2>
-      <p>請輸入主管 PIN 解鎖統計與名冊管理。</p>
-      <label for="pinInput">主管 PIN</label>
-      <input id="pinInput" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password">
-      <button class="btn" id="pinLoginBtn" type="button">解鎖</button>
-      <p id="pinLoginMsg" class="muted"></p>
+      <p>請輸入主管密碼解鎖統計與名冊管理。密碼由後端驗證，沒有密碼的人即使在自己的裝置上開這個網站也進不去；填寫行程那邊不用密碼。</p>
+      <label for="adminPassword">主管密碼</label>
+      <input id="adminPassword" type="password" autocomplete="current-password">
+      <button class="btn" id="adminLoginBtn" type="button">解鎖</button>
+      <p id="adminLoginMsg" class="muted"></p>
     </div>
 
     <div id="adminContent" hidden>
       <div class="card">
         <h2>主管專區</h2>
-        <p class="warning"><strong>請注意：</strong>這個網站是公開的靜態網站，PIN 只是本機的簡易鎖，不是真正的伺服器端安全防護，不要把它當成正式的權限管制。主管統計表也請不要分享給同仁。</p>
+        <p class="warning"><strong>請注意：</strong>主管專區由後端驗證主管密碼，沒有密碼的人即使在自己的裝置上開這個網站也進不去。登入狀態只存在這個分頁，關掉分頁就要重新輸入密碼。主管統計表也請不要分享給同仁。</p>
         <a class="btn secondary" href="https://docs.google.com/spreadsheets/d/1p7_ub8nQ1s6Jz9293dWVdvddI94PVI7478fzd8_gAvE/edit" target="_blank" rel="noopener">開啟主管統計表</a>
         <button class="btn secondary" id="lockBtn" type="button">鎖定主管專區</button>
       </div>
@@ -172,7 +161,7 @@
       </div>
 
       <div class="card">
-        <h3>期間統計（每人，<span class="weekLabelText"></span>，14 個半天）</h3>
+        <h3>期間統計（每人，<span class="weekLabelText"></span>，10 個半天）</h3>
         <div class="table-wrap"><table id="periodTable"></table></div>
       </div>
 
@@ -186,13 +175,7 @@
         </div>
         <p class="hint">小組：高一小組、高二小組、屏東小組、台南小組、綜合小組。職位在每個人後面填寫，例如組長、專員。刪除人員會同時從本週共用試算表移除該列；只是暫時不填請用「停用」。</p>
         <div id="rosterList"></div>
-        <h3>變更 PIN</h3>
-        <label for="pinChangeNew">新 PIN（4～8 位數字）</label>
-        <input id="pinChangeNew" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
-        <label for="pinChangeNew2">再輸入一次新 PIN</label>
-        <input id="pinChangeNew2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password">
-        <button class="btn secondary" id="pinChangeBtn" type="button">變更 PIN</button>
-        <p id="pinChangeMsg" class="muted"></p>
+        <p class="hint">要換主管密碼時，請告訴管理員新的密碼；密碼存在後端，不會寫在網站上，網站本身也不會記住密碼。</p>
       </div>
 
       <div class="card">
@@ -211,8 +194,10 @@
 <div class="sheet" id="bottomSheet" role="dialog" aria-modal="true">
   <h2 id="sheetTitle"></h2>
   <div class="statusgrid" id="statusGrid"></div>
-  <label for="sheetNote">備註（例如地點、事由）</label>
-  <input id="sheetNote" type="text" placeholder="可留空" maxlength="60">
+  <label for="sheetLocation">地點</label>
+  <input id="sheetLocation" type="text" placeholder="地點，例如：辦公室、外出地點" maxlength="60">
+  <label for="sheetReason">事由</label>
+  <input id="sheetReason" type="text" placeholder="事由，例如：請假原因、開會事由" maxlength="60">
   <div class="actions">
     <button class="btn danger" id="sheetClear" type="button">清除</button>
     <div class="right">
@@ -226,8 +211,8 @@
 (function () {
   'use strict';
   var BASE_MONDAY = '2026-12-14';
-  var WEEKDAY_CHARS = ['一', '二', '三', '四', '五', '六', '日'];
-  var DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+  var WEEKDAY_CHARS = ['一', '二', '三', '四', '五'];
+  var DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
   var STATUSES = ['出勤', '休假', '事假', '病假', '公假', '出差／外出', '其他'];
   var GROUPS = ['高一小組', '高二小組', '屏東小組', '台南小組', '綜合小組'];
   function groupLabel(g) { return g || '未分組'; }
@@ -235,7 +220,8 @@
   function personChipLabel(p) { return p.name + (p.position ? ' ' + p.position : ''); }
   var DEFAULT_APPS_URL = 'https://script.google.com/macros/s/AKfycbxDff_0KAzK-kDXGdzd5dkMr8LX7yDm3Bqx8caeCeIBhVHssoLfNYfj-LYgDN0fwCZ4Sg/exec';
   var DEFAULT_APPS_TOKEN = '17be5ac447653b75fece1fe2';
-  var LS = { roster: 'personnel_roster_v1', entries: 'personnel_entries_v1', pin: 'personnel_pin_hash_v1', url: 'personnel_apps_url_v1', token: 'personnel_apps_token_v1', week: 'personnel_week_v1', deleted: 'personnel_deleted_v1' };
+  var LS = { roster: 'personnel_roster_v1', entries: 'personnel_entries_v1', url: 'personnel_apps_url_v1', token: 'personnel_apps_token_v1', week: 'personnel_week_v1', deleted: 'personnel_deleted_v1' };
+  var ADMIN_SESSION_KEY = 'personnel_admin_session_v1'; // 只存在 sessionStorage，關分頁即清除；存的是後端發的 session token，不是密碼
 
   function load(key, fallback) { try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } }
   function save(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {} }
@@ -247,13 +233,12 @@
   function mondayOfDate(d) { var x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); var dow = (x.getDay() + 6) % 7; x.setDate(x.getDate() - dow); return x; }
   function mondayOf(dateStr) { var d = parseISO(dateStr); return d ? fmtISO(mondayOfDate(d)) : BASE_MONDAY; }
   function addDaysISO(iso, n) { var d = parseISO(iso); if (!d) return BASE_MONDAY; d.setDate(d.getDate() + n); return fmtISO(d); }
-  function weekDays(monday) { var out = []; for (var i = 0; i < 7; i++) { var iso = addDaysISO(monday, i); var dd = parseISO(iso); out.push({ date: iso, label: (dd.getMonth() + 1) + '/' + dd.getDate() + ' 週' + WEEKDAY_CHARS[i] }); } return out; }
-  function weekLabel(monday) { var a = weekDays(monday); var fa = parseISO(a[0].date), fb = parseISO(a[6].date); return (fa.getMonth() + 1) + '/' + fa.getDate() + ' (週一) – ' + (fb.getMonth() + 1) + '/' + fb.getDate() + ' (週日)'; }
+  function weekDays(monday) { var out = []; for (var i = 0; i < 5; i++) { var iso = addDaysISO(monday, i); var dd = parseISO(iso); out.push({ date: iso, label: (dd.getMonth() + 1) + '/' + dd.getDate() + ' 週' + WEEKDAY_CHARS[i] }); } return out; }
+  function weekLabel(monday) { var a = weekDays(monday); var fa = parseISO(a[0].date), fb = parseISO(a[4].date); return (fa.getMonth() + 1) + '/' + fa.getDate() + ' (週一) – ' + (fb.getMonth() + 1) + '/' + fb.getDate() + ' (週五)'; }
   function defaultMonday() { var m = fmtISO(mondayOfDate(new Date())); return m < BASE_MONDAY ? BASE_MONDAY : m; }
 
   var roster = load(LS.roster, []);
   var entries = load(LS.entries, {});
-  var pinHash = load(LS.pin, null);
   var appsUrl = load(LS.url, DEFAULT_APPS_URL);
   var appsToken = load(LS.token, DEFAULT_APPS_TOKEN);
   var currentPersonId = null;
@@ -267,7 +252,7 @@
     Object.keys(obj || {}).forEach(function (pid) {
       var e = obj[pid]; if (!e || e.weeks) return;
       var wk = { days: {}, note: e.note || '' };
-      Object.keys(e).forEach(function (k) { if (/^\d{4}-\d{2}-\d{2}$/.test(k)) wk.days[k] = e[k]; });
+      Object.keys(e).forEach(function (k) { if (/^\d{4}-\d{2}-\d{2}$/.test(k)) { wk.days[k] = e[k]; if (wk.days[k] && wk.days[k].note && !wk.days[k].reason) { wk.days[k].reason = wk.days[k].note; } if (wk.days[k]) delete wk.days[k].note; } });
       if (Object.keys(wk.days).length || wk.note) { e.weeks = {}; e.weeks[BASE_MONDAY] = wk; changed = true; }
       delete e.note;
       Object.keys(e).forEach(function (k) { if (/^\d{4}-\d{2}-\d{2}$/.test(k)) delete e[k]; });
@@ -287,19 +272,23 @@
   }
   function personEntry(pid) { return personWeekEntry(pid, currentWeek); }
   function getStatus(pid, date, slot) { var wk = weekBucket(pid, mondayOf(date)); return wk && wk.days[date] && wk.days[date][slot] ? wk.days[date][slot] : ''; }
-  function getDayNote(pid, date) { var wk = weekBucket(pid, mondayOf(date)); return wk && wk.days[date] ? (wk.days[date].note || '') : ''; }
+  function getDayLocation(pid, date) { var wk = weekBucket(pid, mondayOf(date)); return wk && wk.days[date] ? (wk.days[date].location || '') : ''; }
+  function getDayReason(pid, date) { var wk = weekBucket(pid, mondayOf(date)); return wk && wk.days[date] ? (wk.days[date].reason || '') : ''; }
+  function getDayNote(pid, date) { var l = getDayLocation(pid, date), r = getDayReason(pid, date); return l && r ? l + '・' + r : (l || r); }
   function filledCount(pid) { var n = 0; DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { if (getStatus(pid, d.date, s)) n++; }); }); return n; }
 
-  function hashPin(pin) {
-    if (window.crypto && crypto.subtle && window.isSecureContext !== false) {
-      return crypto.subtle.digest('SHA-256', new TextEncoder().encode('personnel-pin:' + pin)).then(function (buf) {
-        return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-      }).catch(function () { return Promise.resolve('fallback:' + simpleHash(pin)); });
-    }
-    return Promise.resolve('fallback:' + simpleHash(pin));
+  // 主管密碼由後端驗證（Apps Script verify / verifyToken），本站不再有本機 PIN。
+  // 密碼本身絕不儲存；登入成功後只把後端發的 session token 放在 sessionStorage，
+  // 關掉分頁就清除，下次要再輸密碼。
+  function getAdminSession() { try { return sessionStorage.getItem(ADMIN_SESSION_KEY) || ''; } catch (e) { return ''; } }
+  function setAdminSession(t) { try { if (t) sessionStorage.setItem(ADMIN_SESSION_KEY, t); else sessionStorage.removeItem(ADMIN_SESSION_KEY); } catch (e) {} }
+  function callAdmin(action, extra) {
+    if (!appsUrl) return Promise.resolve({ ok: false, error: '尚未設定 Apps Script 網址。' });
+    var body = { action: action }; if (extra) Object.keys(extra).forEach(function (k) { body[k] = extra[k]; });
+    return fetch(appsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (res) { return res.json(); })
+      .catch(function (err) { return { ok: false, error: err.message }; });
   }
-  function simpleHash(s) { var h = 5381; for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; } return String(h); }
-  function validPin(pin) { return /^[0-9]{4,8}$/.test(pin); }
 
   function updateWeekUI() {
     var label = weekLabel(currentWeek);
@@ -313,7 +302,7 @@
     var el = $('weekCount'); if (!el) return;
     if (!currentPersonId) { el.textContent = ''; return; }
     var p = roster.find(function (x) { return x.id === currentPersonId; });
-    el.textContent = (p ? p.name : '') + ' 本週已填 ' + filledCount(currentPersonId) + ' / 14 個時段';
+    el.textContent = (p ? p.name : '') + ' 本週已填 ' + filledCount(currentPersonId) + ' / 10 個時段';
   }
   function setWeek(monday, opts) {
     monday = mondayOf(monday);
@@ -374,8 +363,9 @@
         var v = getStatus(currentPersonId, d.date, slot);
         if (v) { var pill = document.createElement('span'); pill.className = 'pill st-' + v; pill.textContent = v; b.appendChild(pill); }
         else { var em = document.createElement('span'); em.className = 'empty'; em.textContent = '未填寫'; b.appendChild(em); }
-        var note = getDayNote(currentPersonId, d.date);
-        if (note) { var nt = document.createElement('span'); nt.className = 'muted'; nt.style.fontSize = '12px'; nt.textContent = note; b.appendChild(nt); }
+        var dl = getDayLocation(currentPersonId, d.date), dr = getDayReason(currentPersonId, d.date);
+        if (dl) { var lt = document.createElement('span'); lt.className = 'muted'; lt.style.fontSize = '12px'; lt.textContent = '地點：' + dl; b.appendChild(lt); }
+        if (dr) { var rt = document.createElement('span'); rt.className = 'muted'; rt.style.fontSize = '12px'; rt.textContent = '事由：' + dr; b.appendChild(rt); }
         b.addEventListener('click', function () { openSheet(d, slot); });
         slots.appendChild(b);
       });
@@ -386,7 +376,7 @@
   }
   function updateFillCount() {
     if (!currentPersonId) return;
-    $('fillCount').textContent = '已填 ' + filledCount(currentPersonId) + ' / 14 個半天';
+    $('fillCount').textContent = '已填 ' + filledCount(currentPersonId) + ' / 10 個半天';
     updateWeekCount();
   }
   $('weekNote').addEventListener('input', function () { if (currentPersonId) personEntry(currentPersonId).note = $('weekNote').value; });
@@ -418,10 +408,11 @@
   function openSheet(day, slot) {
     if (!currentPersonId) return;
     var v = getStatus(currentPersonId, day.date, slot);
-    sheetDraft = { date: day.date, label: day.label, slot: slot, status: v, note: getDayNote(currentPersonId, day.date) };
+    sheetDraft = { date: day.date, label: day.label, slot: slot, status: v, location: getDayLocation(currentPersonId, day.date), reason: getDayReason(currentPersonId, day.date) };
     $('sheetTitle').textContent = day.label + '・' + (slot === 'am' ? '上午' : '下午');
     renderSheetGrid();
-    $('sheetNote').value = sheetDraft.note;
+    $('sheetLocation').value = sheetDraft.location;
+    $('sheetReason').value = sheetDraft.reason;
     $('sheetOverlay').classList.add('open');
     $('bottomSheet').classList.add('open');
   }
@@ -441,7 +432,8 @@
     var e = personEntry(currentPersonId);
     if (!e.days[sheetDraft.date]) e.days[sheetDraft.date] = {};
     e.days[sheetDraft.date][sheetDraft.slot] = sheetDraft.status;
-    e.days[sheetDraft.date].note = $('sheetNote').value.trim();
+    e.days[sheetDraft.date].location = $('sheetLocation').value.trim();
+    e.days[sheetDraft.date].reason = $('sheetReason').value.trim();
     save(LS.entries, entries);
     closeSheet(); renderFillForm();
     if (appsUrl) syncPush(true);
@@ -449,38 +441,41 @@
   $('sheetClear').addEventListener('click', function () {
     if (!sheetDraft || !currentPersonId) return;
     var e = personEntry(currentPersonId);
-    if (e.days[sheetDraft.date]) { e.days[sheetDraft.date][sheetDraft.slot] = ''; }
+    if (e.days[sheetDraft.date]) { e.days[sheetDraft.date][sheetDraft.slot] = ''; e.days[sheetDraft.date].location = ''; e.days[sheetDraft.date].reason = ''; }
     save(LS.entries, entries);
     closeSheet(); renderFillForm();
     if (appsUrl) syncPush(true);
   });
 
   function renderAdminGate() {
-    $('pinSetupCard').hidden = !!pinHash || unlocked;
-    $('pinLoginCard').hidden = !pinHash || unlocked;
+    $('adminLoginCard').hidden = unlocked;
     $('adminContent').hidden = !unlocked;
-    if (unlocked) renderAdmin();
+    if (unlocked) { renderAdmin(); return; }
+    var t = getAdminSession();
+    if (t) {
+      $('adminLoginMsg').textContent = '正在驗證登入狀態…';
+      callAdmin('verifyToken', { token: t }).then(function (data) {
+        if (data && data.ok) { unlocked = true; $('adminLoginMsg').textContent = ''; renderAdminGate(); }
+        else { setAdminSession(''); $('adminLoginMsg').textContent = '登入已過期，請重新輸入主管密碼。'; }
+      });
+    }
   }
-  $('pinSetBtn').addEventListener('click', function () {
-    var a = $('pinNew').value.trim(), b = $('pinNew2').value.trim();
-    if (!validPin(a)) { $('pinSetupMsg').textContent = 'PIN 須為 4～8 位數字。'; return; }
-    if (a !== b) { $('pinSetupMsg').textContent = '兩次輸入的 PIN 不一致。'; return; }
-    hashPin(a).then(function (h) { pinHash = h; save(LS.pin, h); unlocked = true; $('pinNew').value = ''; $('pinNew2').value = ''; renderAdminGate(); });
-  });
-  $('pinLoginBtn').addEventListener('click', function () {
-    var v = $('pinInput').value.trim();
-    hashPin(v).then(function (h) {
-      if (h === pinHash) { unlocked = true; $('pinInput').value = ''; $('pinLoginMsg').textContent = ''; renderAdminGate(); }
-      else { $('pinLoginMsg').textContent = 'PIN 不正確，請再試一次。'; }
+  $('adminLoginBtn').addEventListener('click', function () {
+    var v = $('adminPassword').value;
+    if (!v) { $('adminLoginMsg').textContent = '請輸入主管密碼。'; return; }
+    $('adminLoginMsg').textContent = '驗證中…';
+    callAdmin('verify', { password: v }).then(function (data) {
+      if (data && data.ok && data.token) {
+        setAdminSession(data.token);
+        unlocked = true; $('adminPassword').value = ''; $('adminLoginMsg').textContent = '';
+        renderAdminGate();
+      } else {
+        $('adminLoginMsg').textContent = '密碼不正確';
+      }
     });
   });
-  $('lockBtn').addEventListener('click', function () { unlocked = false; renderAdminGate(); });
-  $('pinChangeBtn').addEventListener('click', function () {
-    var a = $('pinChangeNew').value.trim(), b = $('pinChangeNew2').value.trim();
-    if (!validPin(a)) { $('pinChangeMsg').textContent = '新 PIN 須為 4～8 位數字。'; return; }
-    if (a !== b) { $('pinChangeMsg').textContent = '兩次輸入的新 PIN 不一致。'; return; }
-    hashPin(a).then(function (h) { pinHash = h; save(LS.pin, h); $('pinChangeNew').value = ''; $('pinChangeNew2').value = ''; $('pinChangeMsg').textContent = 'PIN 已變更。'; });
-  });
+  $('adminPassword').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('adminLoginBtn').click(); });
+  $('lockBtn').addEventListener('click', function () { setAdminSession(''); unlocked = false; renderAdminGate(); });
 
   function renderAdmin() {
     $('appsUrl').value = appsUrl || '';
@@ -494,7 +489,7 @@
     var html = '<thead><tr><th class="name">姓名</th><th>小組</th><th>職位</th><th>操作</th>';
     DAYS.forEach(function (d) { html += '<th>' + esc(d.label) + '<br>上午</th><th>' + esc(d.label) + '<br>下午</th>'; });
     html += '</tr></thead><tbody>';
-    if (!list.length) html += '<tr><td colspan="18">名冊是空的，請先新增人員。</td></tr>';
+    if (!list.length) html += '<tr><td colspan="14">名冊是空的，請先新增人員。</td></tr>';
     list.forEach(function (p) {
       html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td><td><button type="button" class="btn secondary matrixClearBtn" data-pid="' + p.id + '">刪除本週填寫</button></td>';
       DAYS.forEach(function (d) {
@@ -544,7 +539,7 @@
       });
       if (missing.length) parts.push('<li>' + esc(personLabel(p)) + '：未填 ' + missing.length + ' 個半天（' + esc(missing.join('、')) + '）</li>');
     });
-    el.innerHTML = parts.length ? '<ul>' + parts.join('') + '</ul>' : '<p class="muted">全部人員都已填完本週 14 個半天。</p>';
+    el.innerHTML = parts.length ? '<ul>' + parts.join('') + '</ul>' : '<p class="muted">全部人員都已填完本週 10 個半天。</p>';
   }
   function renderPeriod() {
     var t = $('periodTable'); var list = activeRoster();
@@ -558,7 +553,7 @@
       DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { var v = getStatus(p.id, d.date, s); if (v) { counts[v]++; filled++; } }); });
       html += '<tr><td class="name">' + esc(p.name) + '</td><td>' + esc(groupLabel(p.group)) + '</td><td>' + esc(p.position || '') + '</td>';
       STATUSES.forEach(function (s) { html += '<td>' + counts[s] + '</td>'; });
-      html += '<td>' + filled + ' / 14</td><td>' + Math.round(filled / 14 * 100) + '%</td></tr>';
+      html += '<td>' + filled + ' / 10</td><td>' + Math.round(filled / 10 * 100) + '%</td></tr>';
     });
     html += '</tbody>';
     t.innerHTML = html;
@@ -618,12 +613,12 @@
   }
   $('csvBtn').addEventListener('click', function () {
     var head = ['姓名', '小組', '職位'];
-    DAYS.forEach(function (d) { head.push(d.label + '上午', d.label + '下午', d.label + '備註事由'); });
+    DAYS.forEach(function (d) { head.push(d.label + '上午', d.label + '下午', d.label + '地點', d.label + '事由'); });
     head.push('本週備註');
     var lines = [head.join(',')];
     roster.forEach(function (p) {
       var row = [p.name, groupLabel(p.group), p.position || ''];
-      DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { row.push(getStatus(p.id, d.date, s)); }); row.push(getDayNote(p.id, d.date)); });
+      DAYS.forEach(function (d) { ['am', 'pm'].forEach(function (s) { row.push(getStatus(p.id, d.date, s)); }); row.push(getDayLocation(p.id, d.date), getDayReason(p.id, d.date)); });
       row.push((weekBucket(p.id, currentWeek) && weekBucket(p.id, currentWeek).note) || '');
       lines.push(row.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(','));
     });
@@ -657,7 +652,8 @@
         var key = DAY_KEYS[i];
         row[key + 'Am'] = getStatus(p.id, d.date, 'am');
         row[key + 'Pm'] = getStatus(p.id, d.date, 'pm');
-        row[key + 'Note'] = getDayNote(p.id, d.date);
+        row[key + 'Location'] = getDayLocation(p.id, d.date);
+        row[key + 'Reason'] = getDayReason(p.id, d.date);
       });
       return row;
     });
@@ -679,7 +675,9 @@
         if (!e.days[d.date]) e.days[d.date] = {};
         if (r[key + 'Am'] !== undefined) e.days[d.date].am = r[key + 'Am'] || '';
         if (r[key + 'Pm'] !== undefined) e.days[d.date].pm = r[key + 'Pm'] || '';
-        if (r[key + 'Note'] !== undefined) e.days[d.date].note = r[key + 'Note'] || '';
+        if (r[key + 'Location'] !== undefined) e.days[d.date].location = r[key + 'Location'] || '';
+        if (r[key + 'Reason'] !== undefined) e.days[d.date].reason = r[key + 'Reason'] || '';
+        else if (r[key + 'Note'] !== undefined) e.days[d.date].reason = r[key + 'Note'] || '';
       });
       if (r.note !== undefined) e.note = r.note || '';
     });

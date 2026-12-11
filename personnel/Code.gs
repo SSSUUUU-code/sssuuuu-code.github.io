@@ -4,19 +4,30 @@
  *
  * 填寫表（共用紀錄，正式來源）：
  *   試算表 ID: 13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k
- *   每週一個分頁，分頁名稱例如 "12/14-12/20 行程"（週一～週日）
+ *   每週一個分頁，分頁名稱例如 "12/14-12/18 行程"（週一～週五，週六週日不排班）
  *   欄位: 姓名, 小組, 職位,
  *         週一上午, 週一下午, 週二上午, 週二下午, 週三上午, 週三下午,
- *         週四上午, 週四下午, 週五上午, 週五下午, 週六上午, 週六下午,
- *         週日上午, 週日下午,
- *         週一備註, 週二備註, 週三備註, 週四備註, 週五備註, 週六備註, 週日備註,
- *         本週備註
+ *         週四上午, 週四下午, 週五上午, 週五下午,
+ *         週一地點, 週一事由, 週二地點, 週二事由, 週三地點, 週三事由,
+ *         週四地點, 週四事由, 週五地點, 週五事由,
+ *         本週備註（共 24 欄；每日備註分地點與事由兩欄）
  *   小組: 高一小組、高二小組、屏東小組、台南小組、綜合小組
  *
  * 呼叫方式：list / save 都可帶 week 參數（該週週一日期，例如 2026-12-21），
  * 沒有 week 時預設為 2026-12-14 那週。
  * 刪除：save 的某一列帶 deleted: true，或整列狀態/備註全部空白時，
  * 會刪除試算表上該人員的那一列，而不是留一列空白。
+ *
+ * 主管密碼（後端驗證，非本機 PIN）：
+ *   action=verify（帶 password）會把密碼做 SHA-256('personnel-admin:' + password)，
+ *   與 Script Properties 裡 ADMIN_PASSWORD_HASH 的值比對。比對成功時發一組
+ *   session token（存在 CacheService，見下方說明），回傳 {ok:true, token}；
+ *   action=verifyToken（帶 token）只檢查該 token 是否還有效。
+ *   ADMIN_PASSWORD_HASH 沒有設定時一律拒絕（fail closed），不會退回本機 PIN。
+ *   密碼與雜湊值都不寫在這個檔案裡（repo 是公開的）；雜湊值只存在
+ *   Script Properties，由主管透過 Apps Script 編輯器設定。
+ *   注意：CacheService 單次 put 最長 21600 秒（6 小時），所以 session 實際
+ *   有效期最長 6 小時，關閉瀏覽器分頁時網站端也會清除 token，須重新登入。
  *
  * 部署方式（見 README.md）：把這個檔案貼到填寫表的
  * 擴充功能 > Apps Script，部署為網頁應用程式，執行身分「我」，
@@ -28,12 +39,13 @@ var SPREADSHEET_ID = '13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k';
 // 這只是簡易通行碼，不是正式的身分驗證；不要把主管統計表分享給同仁。
 var SHARED_TOKEN = '17be5ac447653b75fece1fe2';
 
-var DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+var DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'];
 var WEEKDAY_CHARS = ['一', '二', '三', '四', '五', '六', '日'];
 var KEYS = ['name', 'group', 'position',
   'monAm', 'monPm', 'tueAm', 'tuePm', 'wedAm', 'wedPm',
-  'thuAm', 'thuPm', 'friAm', 'friPm', 'satAm', 'satPm', 'sunAm', 'sunPm',
-  'monNote', 'tueNote', 'wedNote', 'thuNote', 'friNote', 'satNote', 'sunNote', 'note'];
+  'thuAm', 'thuPm', 'friAm', 'friPm',
+  'monLocation', 'monReason', 'tueLocation', 'tueReason', 'wedLocation', 'wedReason',
+  'thuLocation', 'thuReason', 'friLocation', 'friReason', 'note'];
 
 function jsonOut(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
@@ -42,6 +54,49 @@ function jsonOut(obj) {
 
 function checkToken(token) {
   return String(token || '') === String(SHARED_TOKEN);
+}
+
+// ---------- 主管密碼（後端驗證） ----------
+// 雜湊值存在 Script Properties 的 ADMIN_PASSWORD_HASH，不寫在這個檔案。
+// 未設定時一律拒絕（fail closed），絕不退回本機 PIN。
+var ADMIN_HASH_KEY = 'ADMIN_PASSWORD_HASH';
+var ADMIN_SESSION_PREFIX = 'admin-session-';
+var ADMIN_SESSION_TTL_SECONDS = 21600; // CacheService 單次上限 6 小時，見檔案上方說明
+function sha256Hex(str) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, str, Utilities.Charset.UTF_8);
+  var hex = '';
+  for (var i = 0; i < bytes.length; i++) {
+    var v = bytes[i] & 0xFF;
+    hex += (v < 16 ? '0' : '') + v.toString(16);
+  }
+  return hex;
+}
+function verifyAdminPassword(password) {
+  try {
+    var stored = PropertiesService.getScriptProperties().getProperty(ADMIN_HASH_KEY);
+    if (!stored) return false;
+    if (!password) return false;
+    return sha256Hex('personnel-admin:' + String(password)) === String(stored);
+  } catch (err) {
+    return false;
+  }
+}
+function issueAdminSession() {
+  var token = Utilities.getUuid();
+  try {
+    CacheService.getScriptCache().put(ADMIN_SESSION_PREFIX + token, '1', ADMIN_SESSION_TTL_SECONDS);
+  } catch (err) {
+    return null;
+  }
+  return token;
+}
+function verifyAdminToken(token) {
+  if (!token) return false;
+  try {
+    return CacheService.getScriptCache().get(ADMIN_SESSION_PREFIX + String(token)) !== null;
+  } catch (err) {
+    return false;
+  }
 }
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -65,20 +120,21 @@ function weekMondayStr(week) {
 }
 function sheetNameForWeek(week) {
   var d = parseWeek(week);
-  var fri = new Date(d.getTime()); fri.setDate(fri.getDate() + 6);
-  return (d.getMonth() + 1) + '/' + d.getDate() + '-' + (fri.getMonth() + 1) + '/' + fri.getDate() + ' 行程';
+  var end = new Date(d.getTime()); end.setDate(end.getDate() + 4); // 週五
+  return (d.getMonth() + 1) + '/' + d.getDate() + '-' + (end.getMonth() + 1) + '/' + end.getDate() + ' 行程';
 }
 function headersForWeek(week) {
   var d = parseWeek(week);
   var h = ['姓名', '小組', '職位'];
-  for (var i = 0; i < 7; i++) {
+  for (var i = 0; i < 5; i++) {
     var day = new Date(d.getTime()); day.setDate(day.getDate() + i);
     var label = (day.getMonth() + 1) + '/' + day.getDate() + '(' + WEEKDAY_CHARS[i] + ')';
     h.push(label + '上午', label + '下午');
   }
-  for (var j = 0; j < 7; j++) {
+  for (var j = 0; j < 5; j++) {
     var day2 = new Date(d.getTime()); day2.setDate(day2.getDate() + j);
-    h.push((day2.getMonth() + 1) + '/' + day2.getDate() + '(' + WEEKDAY_CHARS[j] + ')備註');
+    var label2 = (day2.getMonth() + 1) + '/' + day2.getDate() + '(' + WEEKDAY_CHARS[j] + ')';
+    h.push(label2 + '地點', label2 + '事由');
   }
   h.push('本週備註');
   return h;
@@ -149,6 +205,16 @@ function saveRows(rows, week) {
 function doGet(e) {
   try {
     var params = (e && e.parameter) || {};
+    if (params.action === 'verify') {
+      if (!verifyAdminPassword(params.password)) return jsonOut({ ok: false, error: 'bad password' });
+      var token = issueAdminSession();
+      if (!token) return jsonOut({ ok: false, error: 'session failed' });
+      return jsonOut({ ok: true, token: token });
+    }
+    if (params.action === 'verifyToken') {
+      if (!verifyAdminToken(params.token)) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true });
+    }
     if (params.action !== 'list') return jsonOut({ ok: false, error: 'unknown action' });
     if (!checkToken(params.token)) return jsonOut({ ok: false, error: 'bad token' });
     var week = weekMondayStr(params.week);
@@ -162,6 +228,16 @@ function doPost(e) {
   try {
     var body = {};
     if (e && e.postData && e.postData.contents) body = JSON.parse(e.postData.contents);
+    if (body.action === 'verify') {
+      if (!verifyAdminPassword(body.password)) return jsonOut({ ok: false, error: 'bad password' });
+      var vToken = issueAdminSession();
+      if (!vToken) return jsonOut({ ok: false, error: 'session failed' });
+      return jsonOut({ ok: true, token: vToken });
+    }
+    if (body.action === 'verifyToken') {
+      if (!verifyAdminToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true });
+    }
     var week = weekMondayStr(body.week);
     if (body.action === 'list') {
       if (!checkToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
