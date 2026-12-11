@@ -19,12 +19,28 @@
  * 會刪除試算表上該人員的那一列，而不是留一列空白。
  *
  * 共用名冊（所有人同步）：
- *   試算表裡的「名冊」分頁（姓名, 小組, 職位, 狀態；狀態=在職/停用）是
- *   名冊的正式來源。action=roster（帶 token）回傳全部名冊；
- *   action=rosterSave（帶 token、rows:[{name, group, position, status, deleted}]）
+ *   試算表裡的「名冊」分頁（姓名, 小組, 職位, 狀態, 密碼雜湊；狀態=在職/停用）是
+ *   名冊的正式來源。action=roster（帶 token）回傳全部名冊，但絕不回傳密碼雜湊，
+ *   只會附 hasPassword（是否已設定密碼）；
+ *   action=rosterSave（帶 token、rows:[{name, group, position, status, deleted, passwordHash, keepPasswordFrom}]）
  *   按姓名新增/更新/停用，deleted:true 時刪除該人名冊列，並同時刪除
  *   所有以「 行程」結尾的週分頁上該人的列，讓刪除在全站同步生效，
  *   不會被其他瀏覽器殘留的本機名冊再同步回來。
+ *   passwordHash 是網站端先算好的 SHA-256('personnel:' + 姓名 + ':' + 密碼)，
+ *   明文密碼絕不會傳到後端；rosterSave 沒有收到 passwordHash 時保留原雜湊，
+ *   改名時可用 keepPasswordFrom（舊姓名），新姓名的密碼會重設為預設 12345
+ *   （雜湊公式綁姓名，不能直接沿用舊雜湊）。
+ *
+ * 每人登入密碼（與主管密碼分開）：
+ *   每個人進網站填寫要先選自己的名字、輸入自己的密碼，後端用
+ *   action=verifyPerson（帶 name、password）比對名冊分頁的密碼雜湊；
+ *   雜湊公式是 SHA-256('personnel:' + 姓名 + ':' + 密碼)，預設密碼是 12345。
+ *   沒有設定雜湊的人一律拒絕（'no password set'），請主管先設定密碼。
+ *   登入成功發一組個人 session token（CacheService，最長 6 小時），
+ *   action=verifyPersonToken（帶 token）檢查；action=changePersonPassword
+ *   （帶 token、oldPassword、newPassword）讓本人更換密碼，新密碼至少 4 碼。
+ *   若登入用的是預設密碼 12345，verifyPerson 會回傳 mustChange:true，
+ *   提醒本人第一次登入後更改密碼。
  *
  * 主管密碼（後端驗證，非本機 PIN）：
  *   action=verify（帶 password）會把密碼做 SHA-256('personnel-admin:' + password)，
@@ -104,6 +120,61 @@ function verifyAdminToken(token) {
     return CacheService.getScriptCache().get(ADMIN_SESSION_PREFIX + String(token)) !== null;
   } catch (err) {
     return false;
+  }
+}
+
+// ---------- 每人登入密碼（與主管密碼分開） ----------
+// 雜湊公式：SHA-256('personnel:' + 姓名 + ':' + 密碼)，存在名冊分頁第 5 欄。
+// 預設密碼是 12345。action=roster 絕不回傳雜湊，只回傳 hasPassword。
+var PERSON_SESSION_PREFIX = 'person-session-';
+var PERSON_SESSION_TTL_SECONDS = 21600; // CacheService 單次上限 6 小時
+var DEFAULT_PERSON_PASSWORD = '12345';
+function personHash(name, password) {
+  return sha256Hex('personnel:' + String(name) + ':' + String(password));
+}
+function getPersonHash(name) {
+  var sheet = getRosterSheet();
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] && String(values[i][0]) === String(name)) return values[i][4] ? String(values[i][4]) : '';
+  }
+  return null; // 名冊裡沒有這個人
+}
+function setPersonHash(name, hash) {
+  var sheet = getRosterSheet();
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] && String(values[i][0]) === String(name)) {
+      sheet.getRange(i + 1, 5).setValue(hash);
+      return true;
+    }
+  }
+  return false;
+}
+// 回傳 {ok, error, defaultPassword}；defaultPassword 表示現在用的就是預設密碼 12345。
+function verifyPersonPassword(name, password) {
+  var stored = getPersonHash(name);
+  if (stored === null) return { ok: false, error: 'no such person', defaultPassword: false };
+  if (!stored) return { ok: false, error: 'no password set', defaultPassword: false };
+  if (!password) return { ok: false, error: 'bad password', defaultPassword: false };
+  var ok = personHash(name, password) === stored;
+  return { ok: ok, error: ok ? '' : 'bad password', defaultPassword: ok && stored === personHash(name, DEFAULT_PERSON_PASSWORD) };
+}
+function issuePersonSession(name) {
+  var token = Utilities.getUuid();
+  try {
+    CacheService.getScriptCache().put(PERSON_SESSION_PREFIX + token, String(name), PERSON_SESSION_TTL_SECONDS);
+  } catch (err) {
+    return null;
+  }
+  return token;
+}
+function verifyPersonToken(token) {
+  if (!token) return null;
+  try {
+    return CacheService.getScriptCache().get(PERSON_SESSION_PREFIX + String(token));
+  } catch (err) {
+    return null;
   }
 }
 
@@ -212,7 +283,7 @@ function saveRows(rows, week) {
 
 // ---------- 共用名冊（「名冊」分頁是正式來源，所有人同步） ----------
 var ROSTER_SHEET_NAME = '名冊';
-var ROSTER_HEADERS = ['姓名', '小組', '職位', '狀態'];
+var ROSTER_HEADERS = ['姓名', '小組', '職位', '狀態', '密碼雜湊'];
 function getRosterSheet() {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var sheet = ss.getSheetByName(ROSTER_SHEET_NAME);
@@ -227,7 +298,7 @@ function listRoster() {
   for (var i = 1; i < values.length; i++) {
     var v = values[i];
     if (!v[0]) continue;
-    rows.push({ name: String(v[0]), group: v[1] ? String(v[1]) : '', position: v[2] ? String(v[2]) : '', status: v[3] ? String(v[3]) : '在職' });
+    rows.push({ name: String(v[0]), group: v[1] ? String(v[1]) : '', position: v[2] ? String(v[2]) : '', status: v[3] ? String(v[3]) : '在職', hasPassword: !!(v[4]) });
   }
   return rows;
 }
@@ -252,8 +323,9 @@ function saveRoster(rows) {
   var sheet = getRosterSheet();
   var values = sheet.getDataRange().getValues();
   var indexByName = {};
+  var hashByName = {};
   for (var i = 1; i < values.length; i++) {
-    if (values[i][0]) indexByName[String(values[i][0])] = i + 1; // 1-based row
+    if (values[i][0]) { indexByName[String(values[i][0])] = i + 1; hashByName[String(values[i][0])] = values[i][4] ? String(values[i][4]) : ''; } // 1-based row
   }
   var updated = 0;
   var toDelete = [];
@@ -266,7 +338,12 @@ function saveRoster(rows) {
       updated++;
       return;
     }
-    var arr = [r.name, r.group || '', r.position || '', status];
+    // 密碼雜湊：有送新的就用新的，沒送就保留原本的（不會被清空）。
+    // 改名時雜湊不能直接沿用（雜湊公式綁姓名），所以 keepPasswordFrom（舊姓名）
+    // 會把新姓名的密碼重設為預設密碼 12345，請提醒該人重新登入後更改密碼。
+    var hash = r.passwordHash ? String(r.passwordHash) : (hashByName[r.name] || '');
+    if (!r.passwordHash && r.keepPasswordFrom) hash = personHash(r.name, DEFAULT_PERSON_PASSWORD);
+    var arr = [r.name, r.group || '', r.position || '', status, hash];
     if (indexByName[r.name]) {
       sheet.getRange(indexByName[r.name], 1, 1, arr.length).setValues([arr]);
     } else {
@@ -286,6 +363,18 @@ function doGet(e) {
     if (params.action === 'roster') {
       if (!checkToken(params.token)) return jsonOut({ ok: false, error: 'bad token' });
       return jsonOut({ ok: true, roster: listRoster() });
+    }
+    if (params.action === 'verifyPerson') {
+      var vp = verifyPersonPassword(params.name, params.password);
+      if (!vp.ok) return jsonOut({ ok: false, error: vp.error });
+      var pToken = issuePersonSession(params.name);
+      if (!pToken) return jsonOut({ ok: false, error: 'session failed' });
+      return jsonOut({ ok: true, token: pToken, name: params.name, mustChange: !!vp.defaultPassword });
+    }
+    if (params.action === 'verifyPersonToken') {
+      var ptName = verifyPersonToken(params.token);
+      if (!ptName) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true, name: ptName });
     }
     if (params.action === 'verify') {
       if (!verifyAdminPassword(params.password)) return jsonOut({ ok: false, error: 'bad password' });
@@ -318,6 +407,27 @@ function doPost(e) {
     }
     if (body.action === 'verifyToken') {
       if (!verifyAdminToken(body.token)) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true });
+    }
+    if (body.action === 'verifyPerson') {
+      var vp2 = verifyPersonPassword(body.name, body.password);
+      if (!vp2.ok) return jsonOut({ ok: false, error: vp2.error });
+      var pToken2 = issuePersonSession(body.name);
+      if (!pToken2) return jsonOut({ ok: false, error: 'session failed' });
+      return jsonOut({ ok: true, token: pToken2, name: body.name, mustChange: !!vp2.defaultPassword });
+    }
+    if (body.action === 'verifyPersonToken') {
+      var ptName2 = verifyPersonToken(body.token);
+      if (!ptName2) return jsonOut({ ok: false, error: 'bad token' });
+      return jsonOut({ ok: true, name: ptName2 });
+    }
+    if (body.action === 'changePersonPassword') {
+      var cpName = verifyPersonToken(body.token);
+      if (!cpName) return jsonOut({ ok: false, error: 'bad token' });
+      if (!body.newPassword || String(body.newPassword).length < 4) return jsonOut({ ok: false, error: 'password too short' });
+      var cp = verifyPersonPassword(cpName, body.oldPassword);
+      if (!cp.ok) return jsonOut({ ok: false, error: 'bad password' });
+      if (!setPersonHash(cpName, personHash(cpName, body.newPassword))) return jsonOut({ ok: false, error: 'save failed' });
       return jsonOut({ ok: true });
     }
     if (body.action === 'roster') {
