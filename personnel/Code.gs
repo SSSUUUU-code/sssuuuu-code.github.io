@@ -4,7 +4,9 @@
  *
  * 填寫表（共用紀錄，正式來源）：
  *   試算表 ID: 13a9bXzNBUgaQvYLoUwfwIec7l6N_dj1czVV_qKABS-k
- *   每週一個分頁，分頁名稱例如 "12/14-12/18 行程"（週一～週五，週六週日不排班）
+ *   每週一個分頁，分頁名稱帶年份，例如 "2026/12/14-12/18 行程"；跨年度週次兩端都寫年份，
+ *   例如週一 2026-12-28 那週是 "2026/12/28-2027/1/1 行程"（週一～週五，週六週日不排班）。
+ *   舊版無年份分頁（如 "12/14-12/18 行程"）第一次被讀寫時會自動改名為新格式，資料不遺失。
  *   欄位: 姓名, 小組, 職位,
  *         週一上午, 週一下午, 週二上午, 週二下午, 週三上午, 週三下午,
  *         週四上午, 週四下午, 週五上午, 週五下午,
@@ -200,6 +202,15 @@ function weekMondayStr(week) {
 function sheetNameForWeek(week) {
   var d = parseWeek(week);
   var end = new Date(d.getTime()); end.setDate(end.getDate() + 4); // 週五
+  var start = d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+  // 跨年度週次兩端都寫年份，避免與其他年份同月同日的週次撞名。
+  var endLabel = (end.getFullYear() === d.getFullYear() ? '' : end.getFullYear() + '/') + (end.getMonth() + 1) + '/' + end.getDate();
+  return start + '-' + endLabel + ' 行程';
+}
+// 舊版分頁名稱（無年份），僅供遷移時尋找舊分頁。
+function legacySheetNameForWeek(week) {
+  var d = parseWeek(week);
+  var end = new Date(d.getTime()); end.setDate(end.getDate() + 4);
   return (d.getMonth() + 1) + '/' + d.getDate() + '-' + (end.getMonth() + 1) + '/' + end.getDate() + ' 行程';
 }
 function headersForWeek(week) {
@@ -223,6 +234,12 @@ function getSheet(week) {
   var ss = SpreadsheetApp.openById(SPREADSHEET_ID);
   var name = sheetNameForWeek(week);
   var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    // 遷移：新格式分頁不存在但舊格式（無年份）分頁存在時，直接改名沿用，
+    // 既有行程資料完整保留；改名後主管統計表 IMPORTRANGE 需指向新名稱。
+    var legacy = ss.getSheetByName(legacySheetNameForWeek(week));
+    if (legacy) { legacy.setName(name); sheet = legacy; }
+  }
   if (!sheet) sheet = ss.insertSheet(name);
   if (sheet.getLastRow() === 0) sheet.appendRow(headersForWeek(week));
   return sheet;
