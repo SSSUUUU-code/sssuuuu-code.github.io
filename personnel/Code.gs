@@ -269,6 +269,12 @@ function isRowEmpty(r) {
 }
 
 function saveRows(rows, week) {
+  // 同時多人儲存時排隊執行，避免 appendRow/刪列互相干擾造成遺失。
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { return saveRowsLocked(rows, week); } finally { lock.releaseLock(); }
+}
+function saveRowsLocked(rows, week) {
   var sheet = getSheet(week);
   var values = sheet.getDataRange().getValues();
   var indexByName = {};
@@ -337,6 +343,11 @@ function deletePersonFromAllWeekSheets(name) {
   });
 }
 function saveRoster(rows) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try { return saveRosterLocked(rows); } finally { lock.releaseLock(); }
+}
+function saveRosterLocked(rows) {
   var sheet = getRosterSheet();
   var values = sheet.getDataRange().getValues();
   var indexByName = {};
