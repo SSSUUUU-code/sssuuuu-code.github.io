@@ -581,14 +581,15 @@
     personEntry(currentPersonId).note = $('weekNote').value;
     save(LS.entries, entries);
     updateFillCount();
-    $('saveStatus').textContent = '已儲存（' + new Date().toLocaleString('zh-TW') + '）';
     if (appsUrl) { syncPush(true); }
+    else { $('saveStatus').textContent = '已儲存在本機（' + new Date().toLocaleString('zh-TW') + '），尚未設定共用同步。'; }
   });
   function clearPersonWeek(pid) {
     var wk = personWeekEntry(pid, currentWeek);
     wk.days = {}; wk.note = '';
     save(LS.entries, entries);
-    if (appsUrl) syncPush(true);
+    var p = roster.find(function (x) { return x.id === pid; });
+    if (appsUrl && p) syncDeleteRow(p.name);
   }
   $('clearWeekBtn').addEventListener('click', function () {
     if (!currentPersonId) return;
@@ -777,7 +778,7 @@
           var rows = [rosterRowFor(p)];
           if (hash) rows[0].passwordHash = hash;
           if (p.name !== oldName) { rows[0].keepPasswordFrom = oldName; rows.push({ name: oldName, deleted: true }); window.alert('姓名已改為「' + p.name + '」，登入密碼已重設為預設 12345，請提醒他用 12345 登入後更改密碼。'); }
-          syncRosterSave(rows); syncPush(true);
+          syncRosterSave(rows);
         };
         if (pw && pw.trim()) { personPasswordHash(p.name, pw.trim()).then(doSave).catch(function (err) { $('syncStatus').textContent = '密碼設定失敗：' + err.message; }); }
         else doSave(null);
@@ -870,7 +871,6 @@
         syncRosterSave([row]).then(function (ok) {
           $('syncStatus').textContent = ok ? ('已新增「' + name + '」，名冊已同步給所有人，預設密碼為 12345，請提醒他第一次登入後更改密碼。') : '新增成功，但名冊同步失敗，請按「立即同步」再試一次。';
         });
-        syncPush(true);
       }
     }).catch(function (err) { $('syncStatus').textContent = '新增失敗：' + err.message; });
   });
@@ -928,8 +928,11 @@
     r.readAsText(f);
   });
 
-  function rowsForSheet() {
-    return roster.map(function (p) {
+  // 只送出「自己」一列。以前送全名冊，本機沒讀到別人資料時空白列會被後端當刪除，
+  // 造成先填好的人被後儲存的人清掉，所以絕不能再送別人的列。
+  function rowsForSheet(personId) {
+    var pid = personId || currentPersonId;
+    return roster.filter(function (p) { return p.id === pid; }).map(function (p) {
       var wk = weekBucket(p.id, currentWeek);
       var row = { name: p.name, group: p.group || '', position: p.position || '', note: (wk && wk.note) || '' };
       DAYS.forEach(function (d, i) {
@@ -967,15 +970,30 @@
     save(LS.roster, roster); save(LS.entries, entries);
     return added;
   }
-  function syncPush(silent) {
+  function syncPush(silent, personId) {
     if (!appsUrl) { if (!silent) $('syncStatus').textContent = '尚未設定 Apps Script 網址。'; return Promise.resolve(false); }
-    return fetch(appsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'save', token: appsToken, week: currentWeek, rows: rowsForSheet() }) })
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
-        if (data && data.ok) { $('syncStatus').textContent = '已上傳到共用試算表（更新 ' + (data.updated || 0) + ' 筆）。'; return true; }
-        $('syncStatus').textContent = '上傳失敗：' + ((data && data.error) || '未知錯誤'); return false;
-      })
-      .catch(function (err) { $('syncStatus').textContent = '上傳失敗：' + err.message; return false; });
+    var rows = rowsForSheet(personId);
+    if (!rows.length) { $('saveStatus').textContent = '尚未登入，未上傳。'; return Promise.resolve(false); }
+    $('saveStatus').textContent = '上傳中…';
+    var attempt = function (left) {
+      return fetch(appsUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'save', token: appsToken, week: currentWeek, rows: rows }) })
+        .then(function (res) { return res.json(); })
+        .then(function (data) {
+          if (data && data.ok) {
+            $('saveStatus').textContent = '已上傳到共用試算表（' + new Date().toLocaleString('zh-TW') + '）';
+            $('syncStatus').textContent = '已上傳到共用試算表（更新 ' + (data.updated || 0) + ' 筆）。';
+            return true;
+          }
+          throw new Error((data && data.error) || '未知錯誤');
+        })
+        .catch(function (err) {
+          if (left > 0) return new Promise(function (r) { setTimeout(r, 2000); }).then(function () { return attempt(left - 1); });
+          $('saveStatus').textContent = '上傳失敗：' + err.message + '，請確認網路後再按一次「儲存本週行程」。';
+          $('syncStatus').textContent = '上傳失敗：' + err.message;
+          return false;
+        });
+    };
+    return attempt(1);
   }
   function syncPull() {
     if (!appsUrl) { $('syncStatus').textContent = '尚未設定 Apps Script 網址。'; return; }

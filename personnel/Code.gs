@@ -17,8 +17,8 @@
  *
  * 呼叫方式：list / save 都可帶 week 參數（該週週一日期，例如 2026-12-21），
  * 沒有 week 時預設為 2026-12-14 那週。
- * 刪除：save 的某一列帶 deleted: true，或整列狀態/備註全部空白時，
- * 會刪除試算表上該人員的那一列，而不是留一列空白。
+ * 刪除：save 的某一列帶 deleted: true 時，
+ * 會刪除試算表上該人員的那一列。整列空白只會寫入空白、不刪除（防舊版網站誤刪）。
  *
  * 共用名冊（所有人同步）：
  *   試算表裡的「名冊」分頁（姓名, 小組, 職位, 狀態, 密碼雜湊；狀態=在職/停用）是
@@ -279,7 +279,7 @@ function saveRows(rows, week) {
   var toDelete = [];
   rows.forEach(function (r) {
     if (!r || !r.name) return;
-    if (r.deleted === true || r.deleted === 'true' || isRowEmpty(r)) {
+    if (r.deleted === true || r.deleted === 'true') // 空白列不再當刪除：舊版網站送全名冊時，空白列會誤刪別人已填的資料；清除請明確帶 deleted:true {
       if (indexByName[r.name]) toDelete.push(indexByName[r.name]);
       updated++;
       return;
